@@ -294,14 +294,31 @@ bounds what a night reads and changes nothing else. The template of a new instal
       for a name of the owner; a proposal it refuses with one is sent again without it.
     - A fact held in `people.json` keeps its identifiers. Stage a gives the identifiers of a seedbed
       record to its candidates about the person the record names.
-    - The report counts the proposals sent with an identifier in `identified` and writes `<id>` for
-      the id in the `session` and `group` of a unit. The files of the queue and of the ledger hold
-      it.
+    - People the garden knew before get their id too (`night/stages/accounts.rs`). Once a night,
+      after the stock and before stage c calls the model, the night takes every private chat of the
+      stock whose person has a name, chats of finished units included. It asks C7 `people_named` for
+      the name of the chat in its index, or for every name that writes in a chat kept as messages,
+      and goes on only with a person who is `known`, is not the owner and has `has_account` false.
+      Before the names are asked only the indexes are read, since they hold the names. The writers
+      of a chat kept as messages are read after that, only where such a person is named.
+    - Such an id goes with a proof: among the 50 newest current facts of the person, the newest whose
+      own `source_ref` is an item of a chat with that id that bears a name of theirs. C7
+      `person_identifier` gets the id with that `source_ref`. An id that leads to two people of the
+      garden, and a person two ids lead to, in one source or several, get nothing. No model is
+      called, nothing of the budget is spent, and a dry run leaves the step out. Nothing is
+      sent again for a person who holds an id; one without a proof is looked at again the next night.
+    - The report counts the proposals sent with an identifier in `identified`, the ids written on
+      people known before in `accounts_written`, and writes `<id>` for the id in the `session` and
+      `group` of a unit. The files of the queue and of the ledger hold it.
     - Limits: no index, or no line in it, no identifier. A group identifies nobody, whatever its
       size: senders are never counted, and the sign or length of an id says nothing. An item the
       archive cannot read tells nothing. The `from_id` of a bot is that of a person, so a chat with a
       bot kept as messages is taken for a private one, and so are saved messages under the
       owner's own name in a source without another private chat of theirs.
+    - Limits for people known before: a person the garden knows under another name than the chat's
+      gets no id, and neither do two accounts under one name, even when both are one person's. When
+      the garden knows only a namesake who is spoken of in the chat with the bearer of the name, the
+      id lands on that namesake, because the fact comes from that chat.
 
 ## Consequences
 

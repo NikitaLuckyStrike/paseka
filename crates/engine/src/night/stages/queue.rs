@@ -241,6 +241,7 @@ impl Night<'_> {
         }
         self.totals.stock_entries = stock.rows.len() as u64;
         self.totals.stock_groups = stock.groups.list.len() as u64;
+        self.identify_known(&garden, &archive, &stock.sources, &mut stock.chats)?;
         self.label(&mut stock)?;
         let order = self.rank(&mut stock);
         let stop = self.spend(&garden, &archive, &mut stock, &order, &dir);

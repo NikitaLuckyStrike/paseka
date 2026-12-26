@@ -8,6 +8,7 @@
 //! or, with `--dry-run`, the same stages read only with estimates. A merge pass runs stage e alone
 //! with a report of its own.
 
+mod accounts;
 mod card;
 mod counterpart;
 mod merge;
@@ -196,6 +197,8 @@ pub struct Totals {
     pub ended: u64,
     /// Proposals sent with an identifier of their person.
     pub identified: u64,
+    /// Telegram user ids the garden wrote on people it knew already.
+    pub accounts_written: u64,
     /// Proposals marked as retold, with the agent as their source kind.
     pub retold: u64,
     /// Facts about a person without a card yet, held in the night's ledger of people instead of
@@ -524,6 +527,7 @@ impl Totals {
         total["hint_waiting"] = self.hint_timeout.unwrap_or(0).into();
         total["screened_moment"] = self.screened_moment.into();
         total["identified"] = self.identified.into();
+        total["accounts_written"] = self.accounts_written.into();
         total["retold"] = self.retold.into();
         total["stock_entries"] = self.stock_entries.into();
         total["stock_groups"] = self.stock_groups.into();

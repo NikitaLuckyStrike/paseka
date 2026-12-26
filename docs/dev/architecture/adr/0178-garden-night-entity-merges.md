@@ -275,10 +275,11 @@ that `Store::unmerge` reverses, and `merge_verdicts` keeps every verdict on a pa
       that chat, and the identifier is written with that source in one unit of work when the person
       holds no Telegram id, no other live person holds this one and a current fact of the person came
       from the source. Otherwise nothing changes and the answer names the first of these that failed:
-      `has_account` (a repeated call too), `other_holder` or `no_fact`. A source that an undone merge
-      of the judge left on a fact is no evidence. An id merged away stands for its survivor. The
-      owner, an entity that is no person, another type and a value that does not fit are
-      `invalid_request`, an unknown entity `not_found`.
+      `has_account` (a repeated call too), `other_holder` or `no_fact`. A chat that only repeated a
+      fact the garden had is no evidence here, unlike for a split, and answers `no_fact`. A source
+      that an undone merge of the judge left on a fact is no evidence. An id merged away stands for
+      its survivor. The owner, an entity that is no person, another type and a value that does not
+      fit are `invalid_request`, an unknown entity `not_found`.
     - Two live people with a phone or an email in common are a candidate pair of section 1, whatever
       their names, with the signal `shared_identifier` beside its others (`identifiers::Ties`). A
       person's phones and emails are the stored ones and those in the texts of their current facts

@@ -189,8 +189,10 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   runs in the unit of work that settles a candidate as accepted or duplicate. `identifiers::tell`
   (C7 `person_identifier`) writes the Telegram id of a known person without one, only when a current
   fact of theirs surely came from the source given (`identifiers::came_from`, the rule of sources that
-  a split follows). `identifiers::number` reads a phone from a text whole or not at all: digits or a
-  mask after an unknown sign drop it. `identifiers::Ties` reads
+  a split follows, over the sources kept in `fact_sources` only: a chat that only repeated a fact the
+  garden had is no evidence for `person_identifier` and answers `no_fact`). `identifiers::number`
+  reads a phone from a text whole or not at all: digits or a mask after an unknown sign drop it.
+  `identifiers::Ties` reads
   which live people have a phone or an email in common, from the stored ones and from the texts of
   current facts whose attribute names one (`identifiers::read`), and `Ties::apart` is the one rule that
   two people with a Telegram id each and none in common are two: for `merge::candidates`,
