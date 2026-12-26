@@ -476,6 +476,7 @@ fn c7_fixtures_match_the_types() {
     roundtrip::<c::MergeUndoRequest>("c7/valid/MergeUndoRequest.one.json");
     roundtrip::<c::MergeUndoResponse>("c7/valid/MergeUndoResponse.undone.json");
     roundtrip::<c::PeopleNamedRequest>("c7/valid/PeopleNamedRequest.two.json");
+    roundtrip::<c::PeopleNamedResponse>("c7/valid/PeopleNamedResponse.accounts.json");
     roundtrip::<c::PeopleNamedResponse>("c7/valid/PeopleNamedResponse.mixed.json");
     roundtrip::<c::PeopleNowRequest>("c7/valid/PeopleNowRequest.two.json");
     roundtrip::<c::PeopleNowResponse>("c7/valid/PeopleNowResponse.mixed.json");
@@ -489,6 +490,8 @@ fn c7_fixtures_match_the_types() {
     roundtrip::<c::PersonFactsRequest>("c7/valid/PersonFactsRequest.part.json");
     roundtrip::<c::PersonFactsResponse>("c7/valid/PersonFactsResponse.empty.json");
     roundtrip::<c::PersonFactsResponse>("c7/valid/PersonFactsResponse.one.json");
+    roundtrip::<c::PersonIdentifierRequest>("c7/valid/PersonIdentifierRequest.chat.json");
+    roundtrip::<c::PersonIdentifierResponse>("c7/valid/PersonIdentifierResponse.written.json");
     roundtrip::<c::PersonImportantRequest>("c7/valid/PersonImportantRequest.set.json");
     roundtrip::<c::PersonImportantResponse>("c7/valid/PersonImportantResponse.cleared.json");
     roundtrip::<c::PersonRequest>("c7/valid/PersonRequest.one.json");
@@ -594,6 +597,7 @@ fn c7_fixtures_match_the_types() {
     refused::<c::PeopleNowRequest>("c7/invalid/PeopleNowRequest.extra_view.json");
     refused::<c::PeopleRequest>("c7/invalid/PeopleRequest.extra_view.json");
     refused::<c::PersonFactsRequest>("c7/invalid/PersonFactsRequest.extra_view.json");
+    refused::<c::PersonIdentifierRequest>("c7/invalid/PersonIdentifierRequest.extra_view.json");
     refused::<c::PersonRequest>("c7/invalid/PersonRequest.extra_view.json");
     refused::<c::SplitRequest>("c7/invalid/SplitRequest.extra_view.json");
     refused::<c::SummaryDoneRequest>("c7/invalid/SummaryDoneRequest.extra_view.json");
