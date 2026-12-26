@@ -112,6 +112,7 @@ input  crates/garden/src/given_names.txt
 input  crates/garden/src/morph.rs
 input  crates/garden/src/search.rs
 input  crates/garden/src/store/lexical.rs
+input  crates/garden/src/telling_words.txt
 input  crates/garden/src/translit.rs
 input  crates/garden/tests/api.rs
 input  crates/garden/tests/edge.rs
