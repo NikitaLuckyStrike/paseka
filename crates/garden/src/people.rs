@@ -12,6 +12,7 @@ use crate::api::{ApiError, as_f64, json_len};
 use crate::dated::clip;
 use crate::decisions::{self, DecisionKind, important_payload};
 use crate::edge::Names;
+use crate::identifiers;
 use crate::model::{Entity, EntityId, EntityKind, UnixTime};
 use crate::store::{self, HOLDS, JUDGED, Store, StoreError, norm};
 use crate::summary;
@@ -156,6 +157,7 @@ pub(crate) fn named(store: &Store, names: &[String]) -> Result<c7::PeopleNamedRe
                     entity: one.id.0.clone(),
                     name: one.name.clone(),
                     owner: one.id.0 == store::OWNER,
+                    has_account: Some(identifiers::has_account(store.conn(), &one.id)?),
                 };
                 (c7::NameStatus::Known, Some(person))
             }

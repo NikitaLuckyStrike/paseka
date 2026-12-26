@@ -1,6 +1,6 @@
 //! The identifiers of people (ADR-0178 section 11) through the C7 API: whom a proposal with one
-//! reaches, what it teaches the garden, what is refused, and where identifiers go over merges,
-//! splits and their undo. All people, ids, phones and addresses are fictional.
+//! reaches, what it teaches the garden, what is refused, when the id of a known person is written
+//! without a proposal, and where identifiers go over merges, splits and their undo. All people, ids, phones and addresses are fictional.
 
 #![allow(missing_docs, clippy::unwrap_used)]
 
@@ -554,6 +554,19 @@ fn unjudged(g: &mut Garden, change: u64, at: i64) -> String {
     undone.restored.unwrap()
 }
 
+/// Sasha Reed never played chess by `msg:8` with `ids`, which supersedes the fact `earlier` by the
+/// eighth second.
+fn never_played(g: &mut Garden, earlier: &str, ids: &[c7::PersonIdentifier]) {
+    let quit = c7::ProposeRequest {
+        valid_from: Some(1_800_000_002.0),
+        ..telling("Sasha Reed", "Never played chess.", 8, ids)
+    };
+    let quit = accept(g, &quit, NOW + 7);
+    let supersedes = c7::ReconcileRelation::Supersedes;
+    let outcome = judged(g, &quit, earlier, supersedes, NOW + 8);
+    assert_eq!(outcome.applied, c7::ReconcileApplied::Superseded);
+}
+
 #[test]
 fn an_account_moves_with_the_wording_the_judge_merged_its_fact_into() {
     let (mut g, _) = reworded();
@@ -601,14 +614,7 @@ fn a_fact_an_undone_merge_gave_back_takes_its_account_by_itself() {
 fn an_account_stays_when_only_an_undone_merge_ties_its_source_to_the_moved_fact() {
     let (mut g, change) = reworded();
     let restored = unjudged(&mut g, change, NOW + 6);
-    let quit = c7::ProposeRequest {
-        valid_from: Some(1_800_000_002.0),
-        ..telling("Sasha Reed", "Never played chess.", 8, &[account(A)])
-    };
-    let quit = accept(&mut g, &quit, NOW + 7);
-    let supersedes = c7::ReconcileRelation::Supersedes;
-    let outcome = judged(&mut g, &quit, &restored, supersedes, NOW + 8);
-    assert_eq!(outcome.applied, c7::ReconcileApplied::Superseded);
+    never_played(&mut g, &restored, &[account(A)]);
     split(
         &mut g,
         SASHA,
@@ -671,4 +677,178 @@ fn an_account_of_a_merged_person_returns_to_them_after_the_undo_of_a_split_and_t
     assert_eq!(reached(&mut g, &[A, B], NOW + 5), ["p-boris"; 2]);
     g.store_mut().unmerge(merged, "owner", NOW + 6).unwrap();
     assert_eq!(reached(&mut g, &[A, B], NOW + 7), ["p-ana", "p-boris"]);
+}
+
+/// What C7 `person_identifier` answers at `at` for `identifier` of `person` from `msg:<n>`.
+fn known(
+    g: &mut Garden,
+    person: &str,
+    identifier: c7::PersonIdentifier,
+    n: usize,
+    at: i64,
+) -> Result<c7::PersonIdentifierStatus, ApiError> {
+    let req = c7::PersonIdentifierRequest {
+        entity: person.into(),
+        identifier,
+        source_ref: format!("msg:{n}"),
+    };
+    g.garden_person_identifier(&req, at).map(|a| a.status)
+}
+
+/// Whether C7 `people_named` says that the person `name` names holds a Telegram id.
+fn has_account(g: &Garden, name: &str) -> bool {
+    let req = c7::PeopleNamedRequest {
+        names: vec![name.into()],
+    };
+    let answer = g.garden_people_named(&req).unwrap().answers.remove(0);
+    answer.person.unwrap().has_account.unwrap()
+}
+
+/// A garden of the people of `told`, each `(id, name)` with a fact from `msg:1` and on, in order,
+/// and without identifiers.
+fn unknown_accounts(told: &[(&str, &str)]) -> Garden {
+    let mut g = lexical_garden(told, &[]);
+    for (n, (id, name)) in told.iter().enumerate() {
+        let req = telling(name, &format!("{name} paints."), n + 1, &[]);
+        assert_eq!(about(&mut g, &req, NOW), *id);
+    }
+    g
+}
+
+#[test]
+fn an_account_of_a_known_person_is_written_once_and_finds_them_under_another_name() {
+    let mut g = unknown_accounts(&[("p-ana", "Ana Sample")]);
+    let before = all_rows(g.store());
+    assert!(!has_account(&g, "Ana Sample"));
+    let written = known(&mut g, "p-ana", account(A), 1, NOW + 1).unwrap();
+    assert_eq!(written, c7::PersonIdentifierStatus::Written);
+    assert_eq!(identifiers(&g), [format!("p-ana telegram_user {A} msg:1")]);
+    assert!(has_account(&g, "Ana Sample"));
+
+    let after = all_rows(g.store());
+    let mut others = after.clone();
+    others.retain(|row| !row.starts_with("person_identifiers:"));
+    assert_eq!(others, before, "written nowhere else");
+    let again = known(&mut g, "p-ana", account(A), 1, NOW + 2).unwrap();
+    assert_eq!(again, c7::PersonIdentifierStatus::HasAccount);
+    assert_eq!(all_rows(g.store()), after);
+
+    let req = telling("Kestrel", "Ana swims.", 2, &[account(A)]);
+    assert_eq!(about(&mut g, &req, NOW + 3), "p-ana");
+    assert_eq!(aliases(&g, "p-ana"), ["Kestrel"]);
+}
+
+#[test]
+fn an_account_is_not_written_beside_another_nor_twice_nor_without_a_current_fact() {
+    let mut g = unknown_accounts(&[("p-ana", "Ana Sample"), ("p-boris", "Boris Vale")]);
+    known(&mut g, "p-ana", account(A), 1, NOW + 1).unwrap();
+    let city = |says: &str, n: usize| c7::ProposeRequest {
+        attribute: Some("city".into()),
+        ..telling("Boris Vale", says, n, &[])
+    };
+    about(&mut g, &city("Lives in Oslo.", 3), NOW + 1);
+    about(&mut g, &city("Lives in Bergen.", 4), NOW + 100);
+    let before = all_rows(g.store());
+    for (person, id, n, why) in [
+        ("p-ana", B, 1, c7::PersonIdentifierStatus::HasAccount),
+        ("p-boris", A, 2, c7::PersonIdentifierStatus::OtherHolder),
+        ("p-boris", B, 1, c7::PersonIdentifierStatus::NoFact),
+        ("p-boris", B, 3, c7::PersonIdentifierStatus::NoFact),
+    ] {
+        let status = known(&mut g, person, account(id), n, NOW + 101).unwrap();
+        assert_eq!(status, why, "{person} by msg:{n}");
+    }
+    assert_eq!(all_rows(g.store()), before);
+    let current = known(&mut g, "p-boris", account(B), 4, NOW + 102).unwrap();
+    assert_eq!(current, c7::PersonIdentifierStatus::Written);
+}
+
+/// Sasha Reed, who is fond of chess by `msg:6` and loves it by `msg:7`; the judge merged the second
+/// wording into the first. The garden and the merge.
+fn twice_sourced() -> (Garden, u64) {
+    let mut g = lexical_garden(&[(SASHA, "Sasha Reed")], &[]);
+    let chess = |says: &str, n: usize| telling("Sasha Reed", says, n, &[]);
+    let fond = accept(&mut g, &chess("Is fond of chess.", 6), NOW + 1);
+    let loves = accept(&mut g, &chess("Loves chess.", 7), NOW + 2);
+    let duplicate = c7::ReconcileRelation::Duplicate;
+    let outcome = judged(&mut g, &loves, &fond, duplicate, NOW + 5);
+    assert_eq!(outcome.applied, c7::ReconcileApplied::Merged);
+    (g, outcome.change_id.unwrap())
+}
+
+#[test]
+fn a_second_source_of_a_fact_shows_the_account_unless_an_undone_merge_left_it_there() {
+    let (mut g, _) = twice_sourced();
+    let second = known(&mut g, SASHA, account(A), 7, NOW + 6).unwrap();
+    assert_eq!(second, c7::PersonIdentifierStatus::Written);
+
+    let (mut g, change) = twice_sourced();
+    let restored = unjudged(&mut g, change, NOW + 6);
+    never_played(&mut g, &restored, &[]);
+    let doubted = known(&mut g, SASHA, account(A), 7, NOW + 9).unwrap();
+    assert_eq!(doubted, c7::PersonIdentifierStatus::NoFact);
+    let first = known(&mut g, SASHA, account(A), 6, NOW + 9).unwrap();
+    assert_eq!(first, c7::PersonIdentifierStatus::Written);
+}
+
+#[test]
+fn an_account_for_nobody_the_owner_or_no_person_or_of_another_type_is_refused_unnamed() {
+    use c7::IdentifierType::{Email, Phone, TelegramUser};
+    let mut g = owner_garden();
+    g.store_mut()
+        .upsert_entity(&entity("pl-cafe", EntityKind::Place, "Cafe Lumen", &[]))
+        .unwrap();
+    let ana = about(&mut g, &telling("Ana Sample", "Paints.", 1, &[]), NOW);
+    let (ana, before) = (ana.as_str(), all_rows(g.store()));
+    for (person, of_type, value) in [
+        ("p-nobody", TelegramUser, A),
+        (OWNER, TelegramUser, A),
+        ("pl-cafe", TelegramUser, A),
+        (ana, Phone, "+12025550143"),
+        (ana, Email, "ana@example.com"),
+        (ana, TelegramUser, "id1000000001"),
+    ] {
+        let refused = known(&mut g, person, identifier(of_type, value), 1, NOW + 1).unwrap_err();
+        assert!(!refused.to_string().contains(value), "{refused}");
+        let unknown = matches!(refused, ApiError::Unknown(_));
+        assert_eq!(unknown, person == "p-nobody", "{person}: {refused:?}");
+        assert!(unknown || matches!(refused, ApiError::Invalid(_)));
+    }
+    assert_eq!(all_rows(g.store()), before);
+}
+
+#[test]
+fn a_merge_carries_a_written_account_and_a_merged_id_stands_for_its_survivor() {
+    let people = [("p-ana", "Ana Sample"), ("p-boris", "Boris Vale")];
+    let mut g = unknown_accounts(&people);
+    known(&mut g, "p-ana", account(A), 1, NOW + 1).unwrap();
+    let id = merge(&mut g, "p-ana", "p-boris", NOW + 2);
+    assert!(has_account(&g, "Boris Vale"));
+    assert_eq!(reached(&mut g, &[A], NOW + 3), ["p-boris"]);
+    let held = known(&mut g, "p-boris", account(B), 2, NOW + 4).unwrap();
+    assert_eq!(held, c7::PersonIdentifierStatus::HasAccount);
+    g.store_mut().unmerge(id, "owner", NOW + 5).unwrap();
+    assert!(!has_account(&g, "Boris Vale"));
+    assert_eq!(reached(&mut g, &[A], NOW + 6), ["p-ana"]);
+
+    let mut g = unknown_accounts(&people);
+    merge(&mut g, "p-ana", "p-boris", NOW + 1);
+    let merged = known(&mut g, "p-ana", account(A), 1, NOW + 2).unwrap();
+    assert_eq!(merged, c7::PersonIdentifierStatus::Written);
+    assert_eq!(
+        identifiers(&g),
+        [format!("p-boris telegram_user {A} msg:1")]
+    );
+}
+
+#[test]
+fn a_split_of_the_facts_of_the_source_takes_a_written_account_and_the_undo_returns_it() {
+    let mut g = unknown_accounts(&[(SASHA, "Sasha Reed")]);
+    let bread = telling("Sasha Reed", "Bakes bread.", 2, &[]);
+    about(&mut g, &bread, NOW);
+    known(&mut g, SASHA, account(A), 2, NOW + 1).unwrap();
+    let (id, moss) = split(&mut g, SASHA, &["Bakes bread."], "Alexander Moss", NOW + 2);
+    assert_eq!(reached(&mut g, &[A], NOW + 3), [moss]);
+    undo(&mut g, id, NOW + 4).unwrap();
+    assert_eq!(reached(&mut g, &[A], NOW + 5), [SASHA]);
 }

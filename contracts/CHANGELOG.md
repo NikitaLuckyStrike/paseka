@@ -6,6 +6,15 @@ enum value or operation; a field becoming required; a type or validation keyword
 `else`, `dependentRequired` or `dependentSchemas` added or changed) needs a major bump (minor while `0.x`), an entry
 here and an ADR with `Affects: contract:<id>`. `cargo xtask contracts --base <rev>` enforces it.
 
+## C7 0.36.0
+- New method `person_identifier` (additive, ADR-0178 section 11): writes the `telegram_user` of a person the garden
+  knows, who holds none, when a current fact of theirs has the given `source_ref`; `PersonIdentifierStatus` says
+  `written`, `has_account`, `other_holder` or `no_fact`. `PersonRef`, the person of a `people_named` answer, gains the
+  optional `has_account`. New definitions `PersonIdentifierRequest`, `PersonIdentifierStatus` and
+  `PersonIdentifierResponse`; the descriptions of `ErrorCode` name its refusals. Fixtures
+  `PersonIdentifierRequest.chat`, `PersonIdentifierResponse.written`, `PersonIdentifierRequest.missing_source_ref`,
+  `PersonIdentifierRequest.extra_view`, `PersonIdentifierResponse.unknown_status` and `PeopleNamedResponse.accounts`.
+
 ## C7 0.35.0
 - `MergeSignal` gains `shared_identifier` (additive, ADR-0178 section 11): two people with a phone or an email in
   common, whom `merge_take` offers before every other new pair. Two people who each have a Telegram account are

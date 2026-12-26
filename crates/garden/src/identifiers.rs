@@ -1,7 +1,7 @@
 //! The typed identifiers of people (ADR-0178 section 11): the Telegram user ids, phones and emails
-//! that proposals told, each with its source. A row stays on the entity it was written on and a
-//! reader looks through `merged_into`, so a merge carries it and an undo gives it back; only a
-//! split moves rows. [`Ties`] tells which people share a phone or an email and which two accounts keep
+//! that proposals and C7 `person_identifier` told, each with its source. A row stays on the entity
+//! it was written on and a reader looks through `merged_into`, so a merge carries it and an undo
+//! gives it back; only a split moves rows. [`Ties`] tells which people share a phone or an email and which two accounts keep
 //! apart. No error of this module names a value.
 
 use std::collections::HashSet;
@@ -12,6 +12,7 @@ use rusqlite::{Connection, params};
 use crate::api::ApiError;
 use crate::edge::{Names, carried, names_alike};
 use crate::model::{Entity, EntityId, EntityKind, Fact, FactId, UnixTime};
+use crate::people::live_person;
 use crate::store::{HOLDS, OWNER, Store, StoreError, norm};
 use crate::wire::c7;
 
@@ -20,6 +21,9 @@ const MAX_LISTED: usize = 20;
 
 /// The most characters of a value.
 const MAX_CHARS: usize = 320;
+
+/// The signs that end a statement or a part of it, and a `+`, which starts the next number.
+const ENDS: [char; 11] = [',', ';', ':', '!', '?', '"', '\'', '[', ']', '+', '\u{bb}'];
 
 /// The entity `?1` and those merged into it.
 const ITS_ENTITIES: &str = "(SELECT id FROM entities WHERE id = ?1 OR merged_into = ?1)";
@@ -111,8 +115,8 @@ fn read(text: &str) -> Vec<String> {
                 &address(before, after),
             ));
         } else if !before.ends_with(char::is_alphanumeric) {
-            let number = &text[at..=at + number_len(after)];
-            out.extend(normalised(c7::IdentifierType::Phone, number));
+            let told = number(after);
+            out.extend(told.and_then(|phone| normalised(c7::IdentifierType::Phone, &phone)));
         }
     }
     out
@@ -135,25 +139,60 @@ fn address(before: &str, after: &str) -> String {
     format!("{mailbox}@{host}")
 }
 
-/// The bytes of the number at the start of `text`, which follows a `+`.
-fn number_len(text: &str) -> usize {
-    let (mut end, mut digits) = (0, 0);
+/// The number at the start of `text`, which follows a `+`, as `+` and its digits; `None` when it
+/// [`goes_on`] after them or after a dash with spaces around it, so that the digits read are not
+/// all of it.
+fn number(text: &str) -> Option<String> {
+    let mut out = String::from("+");
     let mut gap = String::new();
     for (at, c) in text.char_indices() {
-        if c.is_ascii_digit() {
-            if !within_number(&gap, digits) {
-                break;
-            }
+        let digits = out.len() - 1;
+        if let Some(sign) = separator(c) {
+            gap.push(sign);
+        } else if c.is_ascii_digit() && within_number(&gap, digits) {
             gap.clear();
-            digits += 1;
-            end = at + 1;
-        } else if c.is_whitespace() || matches!(c, '(' | ')' | '-' | '.') {
-            gap.push(c);
+            out.push(c);
         } else {
-            break;
+            let ended = !within_number(&gap, digits) && (gap.contains('(') || !gap.contains('-'));
+            return (ended || !goes_on(&text[at..])).then_some(out);
         }
     }
-    end
+    Some(out)
+}
+
+/// `c` as what separates the groups of a number, a dash of any kind as `-`.
+fn separator(c: char) -> Option<char> {
+    match c {
+        '-' | '\u{2010}'..='\u{2015}' | '\u{2212}' => Some('-'),
+        '(' | ')' | '.' => Some(c),
+        _ => c.is_whitespace().then_some(c),
+    }
+}
+
+/// Whether `rest`, which follows a number, goes on with it: by a digit or by a mask of digits that
+/// begins no word, also after a sign such as `/`. A comma, a bracket or a next `+` ends the number,
+/// and so does a word or a sign of [`ENDS`] without a digit right after it.
+fn goes_on(rest: &str) -> bool {
+    let joins = |c: char| !(c.is_alphanumeric() || is_mask(c) || ENDS.contains(&c));
+    let next = rest.trim_start_matches(joins);
+    let unmasked = next.trim_start_matches(is_mask);
+    if unmasked.len() < next.len() {
+        return !unmasked.starts_with(char::is_alphabetic);
+    }
+    let mut chars = next.chars();
+    match chars.next() {
+        None | Some(',' | '[' | '+') => false,
+        Some(c) => c.is_numeric() || chars.as_str().starts_with(char::is_numeric),
+    }
+}
+
+/// Whether `c` stands for a hidden digit: a Latin or Cyrillic `x`, a sign used for one, or an
+/// ellipsis.
+fn is_mask(c: char) -> bool {
+    matches!(
+        c,
+        'x' | 'X' | '\u{445}' | '\u{425}' | '\u{d7}' | '*' | '#' | '_' | '\u{2022}' | '\u{2026}'
+    )
 }
 
 /// Whether a number goes on after its first `digits` digits and the separators `gap`: they are of
@@ -239,22 +278,25 @@ pub(crate) fn listed(c: &c7::ProposeRequest) -> Result<Vec<Identifier>, &'static
     }
     let mut out = Vec::with_capacity(given.len());
     for i in given {
-        let value = normalised(i.r#type, &i.value).ok_or(match i.r#type {
-            c7::IdentifierType::TelegramUser => "a `telegram_user` identifier is not a user id",
-            c7::IdentifierType::Phone => {
-                "a `phone` identifier is not a number in international form with `+`"
-            }
-            c7::IdentifierType::Email => "an `email` identifier is not an address",
-        })?;
-        let one = Identifier {
-            of_type: i.r#type,
-            value,
-        };
+        let one = fitting(i)?;
         if !out.contains(&one) {
             out.push(one);
         }
     }
     Ok(out)
+}
+
+/// `given` as it is stored, or why its value does not fit its type.
+fn fitting(given: &c7::PersonIdentifier) -> Result<Identifier, &'static str> {
+    let of_type = given.r#type;
+    let value = normalised(of_type, &given.value).ok_or(match of_type {
+        c7::IdentifierType::TelegramUser => "a `telegram_user` identifier is not a user id",
+        c7::IdentifierType::Phone => {
+            "a `phone` identifier is not a number in international form with `+`"
+        }
+        c7::IdentifierType::Email => "an `email` identifier is not an address",
+    })?;
+    Ok(Identifier { of_type, value })
 }
 
 /// Checks the identifiers of a proposal as it enters the garden.
@@ -351,6 +393,69 @@ pub(crate) fn learn(
         call_also(store, person, name)?;
     }
     write(store, &id, &given, &c.source_ref, at)
+}
+
+/// Writes at `at` the Telegram id of `req` on the live person its entity stands for, in one unit of
+/// work, or tells the first reason that keeps it from writing: they hold one, another live person
+/// holds this one, or no current fact of theirs came from the source of `req`.
+///
+/// # Errors
+///
+/// [`StoreError::Invalid`] for an identifier that is no Telegram id, the owner or an entity that is
+/// no person, [`StoreError::NotFound`] for an unknown entity; failures of the store.
+pub(crate) fn tell(
+    store: &mut Store,
+    req: &c7::PersonIdentifierRequest,
+    at: UnixTime,
+) -> Result<c7::PersonIdentifierStatus, StoreError> {
+    let refusal = |why: &str| StoreError::Invalid(why.to_owned());
+    let given = fitting(&req.identifier).map_err(refusal)?;
+    if !given.is_account() {
+        return Err(refusal("`identifier` is not of type `telegram_user`"));
+    }
+    if req.entity == OWNER {
+        return Err(refusal("`identifier` is not taken for the owner"));
+    }
+    store.atomically(|s| {
+        let id = live_person(s, &EntityId(req.entity.clone()))?.id;
+        if id.0 == OWNER {
+            return Err(refusal("`identifier` is not taken for the owner"));
+        }
+        if has_account(s.conn(), &id)? {
+            return Ok(c7::PersonIdentifierStatus::HasAccount);
+        }
+        let given = slice::from_ref(&given);
+        if !holders(s, given)?.is_empty() {
+            return Ok(c7::PersonIdentifierStatus::OtherHolder);
+        }
+        if !came_from(s.conn(), &id, &req.source_ref, at)? {
+            return Ok(c7::PersonIdentifierStatus::NoFact);
+        }
+        write(s, &id, given, &req.source_ref, at)?;
+        Ok(c7::PersonIdentifierStatus::Written)
+    })
+}
+
+/// Whether a fact of the live entity `id` that is current at `now`, waiting for the judge or not,
+/// has the source `source_ref` and surely came from it ([`SOURCES`]).
+fn came_from(
+    c: &Connection,
+    id: &EntityId,
+    source_ref: &str,
+    now: UnixTime,
+) -> Result<bool, StoreError> {
+    let facts: Vec<String> = c
+        .prepare(&format!(
+            "SELECT f.id FROM facts f WHERE f.entity = ?3 AND {HOLDS}
+               AND EXISTS (SELECT 1 FROM fact_sources o
+                   WHERE o.fact = f.id AND o.source_ref = ?4)"
+        ))?
+        .query_map(params![now, now, id.0, source_ref], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    let told = sources(c, &facts)?;
+    Ok(told
+        .iter()
+        .any(|(by, sure)| *sure && by.as_deref() == Some(source_ref)))
 }
 
 /// Makes `name` an alias of `person`, unless it is one of their names, a name of another live

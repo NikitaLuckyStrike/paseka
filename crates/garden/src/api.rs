@@ -5,8 +5,8 @@
 //! and `garden_merge_done` with the owner's `garden_merge_review` and `garden_merge_undo`, the
 //! split of an entity `garden_split` and its `garden_split_undo`, the owner's `garden_forget`,
 //! `garden_dated`, `garden_people`, `garden_people_named`, `garden_people_now`, `garden_person`,
-//! `garden_person_facts` and `garden_person_important`, the summaries of people
-//! `garden_summary_take` and `garden_summary_done`, the check of whole cards `garden_card_take`,
+//! `garden_person_facts`, `garden_person_important` and `garden_person_identifier`, the summaries
+//! of people `garden_summary_take` and `garden_summary_done`, the check of whole cards `garden_card_take`,
 //! `garden_card_done`, `garden_card_question` and `garden_card_answer`, the questions of who a person
 //! is `garden_who_question`, `garden_who_answer` and `garden_who_undo`, the places bed's search
 //! `garden_places_search` and its writes `garden_places_write`, `garden_places_verdict` and `garden_places_profile`.
@@ -346,8 +346,8 @@ pub enum ApiError {
     /// The places bed refused the write, which wrote nothing.
     Refused(Refusal),
     /// A `reconcile_done`, `reconcile_undo`, `merge_done`, `merge_undo`, `split`,
-    /// `split_undo`, `person`, `person_facts` or `person_important` names a fact, a change, an
-    /// entity, a merge or a split the garden does not hold for it.
+    /// `split_undo`, `person`, `person_facts`, `person_important` or `person_identifier` names a
+    /// fact, a change, an entity, a merge or a split the garden does not hold for it.
     Unknown(String),
 }
 
@@ -1463,6 +1463,23 @@ impl<R: Retriever> Garden<R> {
             entity: live.0,
             important: req.important,
         })
+    }
+
+    /// Writes the Telegram id of a person the garden knows at `now`, or tells what kept it from
+    /// writing (ADR-0178 section 11).
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::Unknown`] for an unknown id, [`ApiError::Invalid`] for the owner, an entity that
+    /// is not a person or an identifier that is no Telegram id; failures of the store. Nothing
+    /// changes then.
+    pub fn garden_person_identifier(
+        &mut self,
+        req: &c7::PersonIdentifierRequest,
+        now: UnixTime,
+    ) -> Result<c7::PersonIdentifierResponse, ApiError> {
+        let status = identifiers::tell(&mut self.conn.write(), req, now).map_err(store_refusal)?;
+        Ok(c7::PersonIdentifierResponse { status })
     }
 
     /// Night stage: the people whose summary is due at `now` with the facts it may rest on

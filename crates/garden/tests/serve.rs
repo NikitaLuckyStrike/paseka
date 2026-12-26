@@ -984,6 +984,56 @@ fn a_refused_identifier_or_proposal_is_named_in_no_answer_in_no_log_and_not_in_h
 }
 
 #[test]
+fn an_account_of_a_known_person_is_taken_over_the_socket_and_named_in_no_answer_and_no_log() {
+    let scratch = Scratch::new();
+    let daemon = start(&scratch);
+    let socket = scratch.socket();
+    decided(&socket, &owner_fact("Ana Sample", "Paints on Sundays."));
+    let asked = || -> c7::PersonRef {
+        let who = json!({"names": ["Ana Sample"]});
+        let mut found: c7::PeopleNamedResponse =
+            serde_json::from_slice(&ok(&socket, "people_named", &who)).unwrap();
+        found.answers.remove(0).person.unwrap()
+    };
+    let ana = asked();
+    assert_eq!(ana.has_account, Some(false));
+    let value = "1000000001";
+    let told = |entity: &str, of_type: &str| {
+        json!({"entity": entity, "source_ref": "msg:7",
+            "identifier": {"type": of_type, "value": value}})
+    };
+    let written = ok(
+        &socket,
+        "person_identifier",
+        &told(&ana.entity, "telegram_user"),
+    );
+    let written: c7::PersonIdentifierResponse = serde_json::from_slice(&written).unwrap();
+    assert_eq!(written.status, c7::PersonIdentifierStatus::Written);
+    assert_eq!(asked().has_account, Some(true));
+    for (body, expected) in [
+        (
+            told("p-nobody", "telegram_user"),
+            (404, c7::ErrorCode::NotFound),
+        ),
+        (
+            told(&ana.entity, "phone"),
+            (400, c7::ErrorCode::InvalidRequest),
+        ),
+    ] {
+        let answer = post(&socket, "person_identifier", &body);
+        let text = String::from_utf8_lossy(&answer.1).into_owned();
+        assert!(!text.contains(value), "{text}");
+        assert_eq!(refused(answer), expected);
+    }
+    let health = String::from_utf8_lossy(&ok(&socket, "health", &json!({}))).into_owned();
+    let logged = daemon.stopped();
+    assert!(
+        !health.contains(value) && !logged.contains(value),
+        "{logged}"
+    );
+}
+
+#[test]
 fn search_meets_other_case_forms_and_latin_spellings_of_cyrillic_names() {
     let scratch = Scratch::new();
     let _daemon = start(&scratch);
