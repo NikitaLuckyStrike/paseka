@@ -1,8 +1,10 @@
 //! The typed identifiers of people (ADR-0178 section 11): the Telegram user ids, phones and emails
 //! that proposals told, each with its source. A row stays on the entity it was written on and a
 //! reader looks through `merged_into`, so a merge carries it and an undo gives it back; only a
-//! split moves rows. No error of this module names a value.
+//! split moves rows. [`Ties`] tells which people share a phone or an email and which two accounts keep
+//! apart. No error of this module names a value.
 
+use std::collections::HashSet;
 use std::slice;
 
 use rusqlite::{Connection, params};
@@ -10,7 +12,7 @@ use rusqlite::{Connection, params};
 use crate::api::ApiError;
 use crate::edge::{Names, carried, names_alike};
 use crate::model::{Entity, EntityId, EntityKind, Fact, FactId, UnixTime};
-use crate::store::{OWNER, Store, StoreError, norm};
+use crate::store::{HOLDS, OWNER, Store, StoreError, norm};
 use crate::wire::c7;
 
 /// The most identifiers of one proposal.
@@ -22,11 +24,9 @@ const MAX_CHARS: usize = 320;
 /// The entity `?1` and those merged into it.
 const ITS_ENTITIES: &str = "(SELECT id FROM entities WHERE id = ?1 OR merged_into = ?1)";
 
-/// The live people who hold the Telegram id `?1`, by id.
-const HOLDERS: &str = "SELECT DISTINCT p.id FROM person_identifiers i
-    JOIN entities g ON g.id = i.entity
-    JOIN entities p ON p.id = coalesce(g.merged_into, g.id)
-    WHERE i.type = 'telegram_user' AND i.value = ?1 AND p.kind = 'person' ORDER BY p.id";
+/// Each identifier `i` with the live person `p` who holds it.
+const HELD: &str = "person_identifiers i JOIN entities g ON g.id = i.entity
+    JOIN entities p ON p.id = coalesce(g.merged_into, g.id) AND p.kind = 'person'";
 
 /// The version `f` gave way to `l` as the same statement: with its text, or by a verdict of the
 /// judge that stands.
@@ -100,6 +100,130 @@ fn normalised(of_type: c7::IdentifierType, value: &str) -> Option<String> {
     }
 }
 
+/// The phones and emails `text` holds, as [`normalised`] writes them.
+fn read(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for (at, sign) in text.match_indices(['+', '@']) {
+        let (before, after) = (&text[..at], &text[at + 1..]);
+        if sign == "@" {
+            out.extend(normalised(
+                c7::IdentifierType::Email,
+                &address(before, after),
+            ));
+        } else if !before.ends_with(char::is_alphanumeric) {
+            let number = &text[at..=at + number_len(after)];
+            out.extend(normalised(c7::IdentifierType::Phone, number));
+        }
+    }
+    out
+}
+
+/// The address around an `@` that stands between `before` and `after`, without the punctuation of
+/// the sentence.
+fn address(before: &str, after: &str) -> String {
+    let letter = |c: char| c.is_alphanumeric() || matches!(c, '.' | '-');
+    let mailbox = before
+        .rsplit(|c: char| !letter(c) && !matches!(c, '_' | '%' | '+' | '\''))
+        .next()
+        .unwrap_or_default()
+        .trim_start_matches(['.', '-', '\'']);
+    let host = after
+        .split(|c: char| !letter(c))
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches(['.', '-']);
+    format!("{mailbox}@{host}")
+}
+
+/// The bytes of the number at the start of `text`, which follows a `+`.
+fn number_len(text: &str) -> usize {
+    let (mut end, mut digits) = (0, 0);
+    let mut gap = String::new();
+    for (at, c) in text.char_indices() {
+        if c.is_ascii_digit() {
+            if !within_number(&gap, digits) {
+                break;
+            }
+            gap.clear();
+            digits += 1;
+            end = at + 1;
+        } else if c.is_whitespace() || matches!(c, '(' | ')' | '-' | '.') {
+            gap.push(c);
+        } else {
+            break;
+        }
+    }
+    end
+}
+
+/// Whether a number goes on after its first `digits` digits and the separators `gap`: they are of
+/// one sort but for parentheses, which open after the country code only. The end of a sentence or
+/// a year in parentheses ends the number.
+fn within_number(gap: &str, digits: usize) -> bool {
+    let mut plain = gap.chars().filter(|c| !matches!(c, '(' | ')'));
+    let first = plain.next();
+    plain.all(|c| Some(c) == first) && (digits <= 3 || !gap.contains('('))
+}
+
+/// Which live people have a Telegram id, and which two have a phone or an email in common.
+#[derive(Default)]
+pub(crate) struct Ties {
+    accounts: HashSet<EntityId>,
+    /// The pairs with a phone or an email in common, the smaller id first.
+    pub(crate) sharing: HashSet<(EntityId, EntityId)>,
+}
+
+impl Ties {
+    /// Those at `now`, from the stored identifiers and from the phones and emails in the texts of the
+    /// current facts whose attribute names a phone or an email, facts waiting for the judge
+    /// included.
+    pub(crate) fn read(store: &Store, now: UnixTime) -> Result<Self, StoreError> {
+        let mut out = Self::default();
+        let mut reached: Vec<(String, EntityId)> = Vec::new();
+        let mut held = store.conn().prepare(&format!(
+            "SELECT p.id, i.type = 'telegram_user', i.value FROM {HELD}"
+        ))?;
+        let mut rows = held.query([])?;
+        while let Some(r) = rows.next()? {
+            let person = EntityId(r.get(0)?);
+            if r.get(1)? {
+                out.accounts.insert(person);
+            } else {
+                reached.push((r.get(2)?, person));
+            }
+        }
+        let mut told = store.conn().prepare(&format!(
+            "SELECT p.id, f.text FROM facts f JOIN entities p ON p.id = f.entity
+             WHERE p.kind = 'person' AND f.sensitivity <> 'secret' AND {HOLDS}
+               AND (f.attribute LIKE '%phone%' OR f.attribute LIKE '%email%')"
+        ))?;
+        let mut rows = told.query([now, now])?;
+        while let Some(r) = rows.next()? {
+            let person = EntityId(r.get(0)?);
+            let values = read(&r.get::<_, String>(1)?).into_iter();
+            reached.extend(values.map(|value| (value, person.clone())));
+        }
+        crate::sort::sort(&mut reached);
+        reached.dedup();
+        for group in reached.chunk_by(|a, b| a.0 == b.0) {
+            for (i, (_, one)) in group.iter().enumerate() {
+                let rest = group[i + 1..].iter();
+                out.sharing
+                    .extend(rest.map(|(_, other)| (one.clone(), other.clone())));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Whether their accounts make `one` and `other`, the smaller id first, two people: each has a
+    /// Telegram id and they have no phone or email in common.
+    pub(crate) fn apart(&self, one: &EntityId, other: &EntityId) -> bool {
+        self.accounts.contains(one)
+            && self.accounts.contains(other)
+            && !self.sharing.contains(&(one.clone(), other.clone()))
+    }
+}
+
 /// The identifiers `c` lists, each once; or why the list is refused whatever the garden holds: it
 /// is too long, `c` names no person, or a value does not fit its type.
 pub(crate) fn listed(c: &c7::ProposeRequest) -> Result<Vec<Identifier>, &'static str> {
@@ -168,11 +292,15 @@ pub(crate) fn by_id(store: &Store, text: &str) -> Result<Option<Entity>, StoreEr
 
 /// The live people who hold a Telegram id of `given`, each once.
 pub(crate) fn holders(store: &Store, given: &[Identifier]) -> Result<Vec<Entity>, StoreError> {
+    let sql = format!(
+        "SELECT DISTINCT p.id FROM {HELD}
+         WHERE i.type = 'telegram_user' AND i.value = ?1 ORDER BY p.id"
+    );
     let mut out: Vec<Entity> = Vec::new();
     for i in given.iter().filter(|i| i.is_account()) {
         let ids: Vec<String> = store
             .conn()
-            .prepare(HOLDERS)?
+            .prepare(&sql)?
             .query_map([&i.value], |r| r.get(0))?
             .collect::<Result<_, _>>()?;
         for id in ids {
@@ -227,7 +355,11 @@ pub(crate) fn learn(
 
 /// Makes `name` an alias of `person`, unless it is one of their names, a name of another live
 /// person or an entity's id.
-fn call_also(store: &mut Store, mut person: Entity, name: &str) -> Result<(), StoreError> {
+pub(crate) fn call_also(
+    store: &mut Store,
+    mut person: Entity,
+    name: &str,
+) -> Result<(), StoreError> {
     let wanted = norm(name);
     let mut borne = std::iter::once(&person.name).chain(&person.aliases);
     if borne.any(|n| norm(n) == wanted) || by_id(store, name)?.is_some() {

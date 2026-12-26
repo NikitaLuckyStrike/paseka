@@ -1,8 +1,8 @@
 //! The questions of who a person is (C7 `who_question`, `who_answer` and `who_undo`, ADR-0202
-//! section 4): two people the merge judge could not settle, or one person without a name. The open
-//! questions are derived at every read from the verdicts, the names and the owner's answers; an
-//! answer is a row of `who_answers`, applied and undone in one unit of work with its entry of the
-//! decision journal.
+//! section 4): two people the merge judge could not settle or is not offered because of their
+//! Telegram accounts, or one person without a name. The open questions are derived at every read
+//! from the verdicts, the names, the identifiers and the owner's answers; an answer is a row of
+//! `who_answers`, applied and undone in one unit of work with its entry of the decision journal.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
@@ -15,13 +15,16 @@ use crate::api::{ApiError, as_f64};
 use crate::dated::clip;
 use crate::decisions::{self, ANSWERED, DecisionKind, answer_payload};
 use crate::edge::{EdgeConfig, Names, stated_between};
+use crate::identifiers::{self, Ties};
 use crate::judge::{self, Refused};
 use crate::merge::{is_given_name, merge_settled, survivor_last};
 use crate::model::{Entity, EntityId, EntityKind, FactId, UnixTime};
 use crate::morph;
 use crate::people::live_person;
 use crate::person::{self, NEWEST};
-use crate::store::{self, HOLDS, JUDGED, MergeOrigin, Sameness, Store, StoreError, norm};
+use crate::store::{
+    self, HOLDS, JUDGED, MergeOrigin, Sameness, Store, StoreError, merge_keys, norm,
+};
 use crate::translit;
 use crate::wire::c7;
 
@@ -85,29 +88,36 @@ struct Open {
 fn questions(store: &Store, now: UnixTime) -> Result<Vec<Open>, StoreError> {
     let facts = cards(store.conn(), now)?;
     let closed = closed(store.conn())?;
+    let mut called = store.entity_names()?;
+    called.retain(|(_, kind, _)| *kind == EntityKind::Person);
+    let mut pairs: Vec<(EntityId, EntityId, Option<String>)> = Vec::new();
+    for newest in [Sameness::Unsure, Sameness::Same] {
+        let unsettled = store.unsettled_pairs(newest)?.into_iter();
+        pairs.extend(unsettled.map(|p| (p.a, p.b, p.reason)));
+    }
+    let alike = namesakes(store, &called, now)?.into_iter();
+    pairs.extend(alike.map(|(one, other)| (one, other, None)));
     let mut open = Vec::new();
     let mut paired: HashSet<String> = HashSet::new();
-    for newest in [Sameness::Unsure, Sameness::Same] {
-        for pair in store.unsettled_pairs(newest)? {
-            let (Some(one), Some(other)) = (facts.get(&pair.a.0), facts.get(&pair.b.0)) else {
-                continue;
-            };
-            let bigger = *one.max(other);
-            let people = vec![pair.a.0, pair.b.0];
-            if bigger >= MIN_FACTS && !closed.contains(&people) {
-                paired.extend(people.iter().cloned());
-                open.push(Open {
-                    people,
-                    facts: bigger,
-                    reason: pair.reason,
-                });
-            }
+    let mut seen: HashSet<Vec<String>> = HashSet::new();
+    for (one, other, reason) in pairs {
+        let (Some(first), Some(second)) = (facts.get(&one.0), facts.get(&other.0)) else {
+            continue;
+        };
+        let bigger = *first.max(second);
+        let people = vec![one.0, other.0];
+        if bigger >= MIN_FACTS && !closed.contains(&people) && seen.insert(people.clone()) {
+            paired.extend(people.iter().cloned());
+            open.push(Open {
+                people,
+                facts: bigger,
+                reason,
+            });
         }
     }
-    let named: HashSet<String> = store
-        .entity_names()?
+    let named: HashSet<String> = called
         .into_iter()
-        .filter(|(_, kind, name)| *kind == EntityKind::Person && names_someone(name))
+        .filter(|(.., name)| names_someone(name))
         .map(|(id, ..)| id.0)
         .collect();
     for (id, count) in facts {
@@ -126,6 +136,37 @@ fn questions(store: &Store, now: UnixTime) -> Result<Vec<Open>, StoreError> {
     Ok(open)
 }
 
+/// The pairs, the smaller id first, that the merge judge is not offered because each of the two has
+/// a Telegram id, though they bear one whole name of two words or more: one [`translit::key`], as
+/// [`Names::equal`] compares names. Pairs told apart ([`Store::parted_pairs`]) are left out.
+fn namesakes(
+    store: &Store,
+    names: &[(EntityId, EntityKind, String)],
+    now: UnixTime,
+) -> Result<Vec<(EntityId, EntityId)>, StoreError> {
+    let ties = Ties::read(store, now)?;
+    let parted = store.parted_pairs()?;
+    let mut whole: Vec<(String, &EntityId)> = names
+        .iter()
+        .filter(|(.., name)| words(name).len() > 1)
+        .map(|(id, _, name)| (translit::key(name), id))
+        .collect();
+    crate::sort::sort(&mut whole);
+    whole.dedup();
+    let mut out = Vec::new();
+    for bearers in whole.chunk_by(|a, b| a.0 == b.0) {
+        for (i, (_, one)) in bearers.iter().enumerate() {
+            for (_, other) in &bearers[i + 1..] {
+                let pair = ((*one).clone(), (*other).clone());
+                if ties.apart(one, other) && !parted.contains(&pair) {
+                    out.push(pair);
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// The live people but the owner, each with the number of current facts C7 `people` counts.
 fn cards(c: &Connection, now: UnixTime) -> Result<HashMap<String, u64>, StoreError> {
     let sql = format!(
@@ -140,33 +181,64 @@ fn cards(c: &Connection, now: UnixTime) -> Result<HashMap<String, u64>, StoreErr
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-/// The people, or the pairs by id, whom a standing answer leaves as they are. An entity merged away
-/// counts as the one it was merged into. The pairs of a `different` are no open pairs already
-/// ([`Store::unsettled_pairs`]).
+/// The people, or the pairs by id, whom a standing answer leaves as they are: an `unknown`, a `name`,
+/// or a `name` a rebuilt garden took by a merge that stands, which closes the question about the
+/// bearer. An entity merged away counts as the one it was merged into. The pairs of a `different`
+/// are no open pairs already ([`Store::unsettled_pairs`], [`Store::parted_pairs`]).
 fn closed(c: &Connection) -> Result<HashSet<Vec<String>>, StoreError> {
     let mut st = c.prepare(
-        "SELECT coalesce(x.merged_into, x.id), coalesce(y.merged_into, y.id)
+        "SELECT coalesce(x.merged_into, x.id), coalesce(y.merged_into, y.id), w.id,
+             CASE WHEN w.answer = 'person' THEN w.payload END
          FROM who_answers w JOIN entities x ON x.id = w.entity
          LEFT JOIN entities y ON y.id = w.other
-         WHERE w.undone_at IS NULL AND w.answer IN ('unknown', 'name')",
+         LEFT JOIN merge_journal j ON j.id = w.merge
+         WHERE w.undone_at IS NULL AND j.undone_at IS NULL
+             AND w.answer IN ('unknown', 'name', 'person')",
     )?;
     let mut rows = st.query([])?;
     let mut out = HashSet::new();
     while let Some(r) = rows.next()? {
         let mut people: Vec<String> = vec![r.get(0)?];
-        people.extend(r.get::<_, Option<String>>(1)?);
+        if let Some(payload) = r.get::<_, Option<String>>(3)? {
+            if name_given(&read_payload(r.get(2)?, &payload)?).is_none() {
+                continue;
+            }
+        } else {
+            people.extend(r.get::<_, Option<String>>(1)?);
+        }
         crate::sort::sort(&mut people);
         out.insert(people);
     }
     Ok(out)
 }
 
+/// The payload of the answer `id`, stored as `payload`.
+fn read_payload(id: i64, payload: &str) -> Result<Value, StoreError> {
+    serde_json::from_slice(payload.as_bytes())
+        .map_err(|_| StoreError::Corrupt(format!("answer {id}: payload")))
+}
+
+/// The name the owner gave in the answer of `payload`.
+fn name_given(payload: &Value) -> Option<&str> {
+    payload["name"].as_str()
+}
+
 /// Whether `name` is a name of one's own: a word of it is a given name the garden knows, or two of
-/// its words are of letters. A word with a digit, an `@`, a `_` or a `#` is a handle, not a name.
+/// its [`words`] are of letters.
 fn names_someone(name: &str) -> bool {
+    let words = words(name);
+    words.len() > 1
+        || words
+            .iter()
+            .flat_map(|word| word.split('-'))
+            .any(|part| is_given_name(&part.to_lowercase()))
+}
+
+/// The words of `name` that are of letters. A word with a digit, an `@`, a `_` or a `#` is a handle,
+/// not a name.
+fn words(name: &str) -> Vec<&str> {
     let letter = |c: char| c.is_alphabetic() || ('\u{300}'..='\u{36f}').contains(&c);
-    let words: Vec<&str> = name
-        .split_whitespace()
+    name.split_whitespace()
         .map(|word| {
             word.trim_matches(|c: char| !letter(c) && !c.is_numeric() && !"@_#".contains(c))
         })
@@ -176,12 +248,7 @@ fn names_someone(name: &str) -> bool {
                     .chars()
                     .all(|c| letter(c) || matches!(c, '-' | '\'' | '\u{2019}'))
         })
-        .collect();
-    words.len() > 1
-        || words
-            .iter()
-            .flat_map(|word| word.split('-'))
-            .any(|part| is_given_name(&part.to_lowercase()))
+        .collect()
 }
 
 /// The open question about the biggest card at `now`, and how many are open.
@@ -437,7 +504,8 @@ struct Change {
 }
 
 /// Applies `answer` about `people`, one person or a pair of live ones, at `now` with its entry of the
-/// decision journal, whose payload is `kept` when a rebuilt garden takes it.
+/// decision journal, whose payload is `kept` when a rebuilt garden takes it. A `person` whose `kept`
+/// holds the name the owner gave gets it as an alias, unless they bear it.
 ///
 /// # Errors
 ///
@@ -478,7 +546,12 @@ pub(crate) fn settle(
                     return Err(Refused::Invalid(why));
                 }
                 other = Some(into.clone());
-                join(store, config, &one.id, into, now)?
+                let joined = join(store, config, &one.id, into.clone(), now)?;
+                if let Some(name) = name_given(&payload) {
+                    let bearer = live_person(store, &into).map_err(refusal)?;
+                    identifiers::call_also(store, bearer, name).map_err(refusal)?;
+                }
+                joined
             }
             (Answer::Name(name), [one]) => {
                 rename(store, one, name)?;
@@ -653,6 +726,7 @@ pub(crate) fn take_back(store: &mut Store, id: i64, now: UnixTime) -> Result<Vec
             return Err(Refused::Invalid(format!("answer {id} is undone already")));
         }
         let corrupt = |what: &str| StoreError::Corrupt(format!("answer {id}: {what}"));
+        let mut payload = read_payload(id, &row.payload)?;
         if let Some(merge) = row.merge {
             store.unmerge_answered(merge, now).map_err(refusal)?;
             let retractions: Vec<i64> = serde_json::from_slice(row.retractions.as_bytes())
@@ -668,6 +742,9 @@ pub(crate) fn take_back(store: &mut Store, id: i64, now: UnixTime) -> Result<Vec
                     judge::undo(store, change.unsigned_abs(), now)?;
                 }
             }
+            if let (Some(name), Some(bearer)) = (name_given(&payload), &row.other) {
+                call_no_more(store, merge, bearer, name).map_err(refusal)?;
+            }
         }
         if let Some([given, old, aliases]) = row.names {
             let aliases =
@@ -678,8 +755,6 @@ pub(crate) fn take_back(store: &mut Store, id: i64, now: UnixTime) -> Result<Vec
             "UPDATE who_answers SET undone_at = max(?2, at) WHERE id = ?1",
             params![id, now],
         )?;
-        let mut payload: Value =
-            serde_json::from_slice(row.payload.as_bytes()).map_err(|_| corrupt("payload"))?;
         payload["undo"] = json!(true);
         decisions::record(
             store.conn(),
@@ -695,6 +770,20 @@ pub(crate) fn take_back(store: &mut Store, id: i64, now: UnixTime) -> Result<Vec
         );
         Ok(people)
     })
+}
+
+/// Takes the alias `name` that the answer of the merge `merge`, undone by now, gave the person
+/// `bearer` off them; one they bore before the merge stays.
+fn call_no_more(store: &mut Store, merge: i64, bearer: &str, name: &str) -> Result<(), StoreError> {
+    let given = norm(name);
+    let before = merge_keys(store.conn(), merge)?;
+    let mut borne = before["into"]["aliases"].as_array().into_iter().flatten();
+    if borne.any(|alias| alias.as_str() == Some(given.as_str())) {
+        return Ok(());
+    }
+    let mut person = live_person(store, &EntityId(bearer.to_owned()))?;
+    person.aliases.retain(|alias| norm(alias) != given);
+    store.upsert_entity_unresolved(&person)
 }
 
 /// Gives the person `id` back the name `old` and `aliases`, those added since kept; refused when they

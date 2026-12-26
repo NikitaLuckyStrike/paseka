@@ -54,8 +54,9 @@ binaries are in the release and run under the user unit `paseka-garden.service` 
   question to ask the owner next and `card_answer` closes it. The night's stage h and the engine's
   tools call them.
 - Who a person is (ADR-0202 section 4): `who_question` answers the next question, about two people
-  the merge judge could not settle or one without a name, the biggest card first; `who_answer`
-  applies the owner's answer and `who_undo` reverses it. No caller in this repository asks yet.
+  the merge judge could not settle or is not offered because each has a Telegram account, or one
+  without a name, the biggest card first; `who_answer` applies the owner's answer and `who_undo`
+  reverses it. No caller in this repository asks yet.
 - The places bed (ADR-0080): places as `place` entities with a status (`candidate`, `active`,
   `gone`) and the source that found them, typed attributes each with its own `checked_at`,
   `source`, `confidence` and a due time from the TTL of its key, the replaced and older values
@@ -284,7 +285,7 @@ ADR-0047 section 2.
 | `reconcile_done` | applies the judge's verdicts per fact: merges a duplicate into the earlier fact, applies a supersede by source rank or, for a later dated `raw` or `owner` fact, over an open-ended earlier one, records a contradiction for the digest; an unknown fact is `404 not_found` and a hint of another fact `400 invalid_request` before any item |
 | `reconcile_review` | the judge's changes, newest first, by entity, relation and open contradictions only |
 | `reconcile_undo` | reverses one change and keeps its pair from the judge |
-| `merge_take` | the night's batch of entity pairs that may be one: up to `limit` pairs without a verdict, then those judged `same` last and not merged, each side with its newest current non-secret facts; reads only |
+| `merge_take` | the night's batch of entity pairs that may be one: up to `limit` pairs without a verdict, people with a phone or an email in common first, then those judged `same` last and not merged, each side with its newest current non-secret facts; reads only |
 | `merge_done` | applies the judge's verdict per pair: merges a pair of one kind judged `same` into the entity with more current facts and one of two kinds into the entity of its `into_kind`, first retracting clashing facts by the rank order of the judge's supersede rule, and records every verdict; an unknown entity is `404 not_found` and a pair of one entity, of two kinds without `into_kind`, or with an `into_kind` neither has or that would merge the owner's entity away `400 invalid_request` before any pair; a pair of two kinds is `refused`, with nothing retracted, while an attribute of another entity takes only the kind of the entity merged away or that entity is a place of the bed |
 | `merge_review` | the entity merges, newest first, up to `limit` (at most 50) before `before`, each with both entities' names, the kind merged away and the survivor's when it is another, who asked, the judge, the reason and whether it is undone; reads only |
 | `merge_undo` | reverses one merge as the owner and keeps its pair from the judge; an unknown merge is `404 not_found`, one already undone or whose surviving entity was merged away since `400 invalid_request` |

@@ -11,6 +11,7 @@ use crate::edge::{
     Edge, EdgeConfig, EdgeError, MIN_FUZZY_CHARS, entity_kind, one_edit_alike, wire_kind,
 };
 use crate::embed::{dot, l2_normalize};
+use crate::identifiers::Ties;
 use crate::judge::{self, Refused};
 use crate::model::{Entity, EntityId, EntityKind, Fact, FactId, Sensitivity, UnixTime};
 use crate::morph;
@@ -67,13 +68,15 @@ pub struct Candidate {
     pub b: EntityId,
     /// Their kind.
     pub kind: EntityKind,
-    /// Why they are a pair, name signals first.
+    /// Why they are a pair: a shared identifier first, then the name signals.
     pub signals: Vec<Signal>,
 }
 
 /// Why two entities are a candidate pair.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Signal {
+    /// Two people have a phone or an email in common.
+    SharedIdentifier,
     /// A name token of one equals one of the other.
     SameName,
     /// Name tokens are spelt alike after transliteration.
@@ -94,27 +97,29 @@ pub enum Signal {
 impl Signal {
     fn rank(self) -> u8 {
         match self {
-            Self::SameName => 0,
-            Self::Translit => 1,
-            Self::Inflection => 2,
-            Self::Diminutive => 3,
-            Self::NearName => 4,
-            Self::Dense { .. } => 5,
+            Self::SharedIdentifier => 0,
+            Self::SameName => 1,
+            Self::Translit => 2,
+            Self::Inflection => 3,
+            Self::Diminutive => 4,
+            Self::NearName => 5,
+            Self::Dense { .. } => 6,
         }
     }
 
     fn is_name(self) -> bool {
-        !matches!(self, Self::Dense { .. })
+        !matches!(self, Self::SharedIdentifier | Self::Dense { .. })
     }
 }
 
 /// Pairs of entities not merged away, both of one kind of `opts.kinds`, that may be one entity,
-/// at most `opts.limit`: kinds in their order; within a kind, pairs with a name signal first,
-/// then by the current facts of both, more first, then by ids.
+/// at most `opts.limit`: kinds in their order; within a kind, pairs with a shared identifier first,
+/// then those with a name signal, then by the current facts of both, more first, then by ids.
 ///
 /// Every token of the shorter of two of their names or aliases matches a distinct token of the
 /// other by one [`Signal`] rule, or one is among the `opts.dense_k` nearest of the other by
-/// the dense signal.
+/// the dense signal, or two people have a phone or an email in common. Without one in common, two
+/// people who each have a Telegram id are no pair.
 ///
 /// # Errors
 ///
@@ -169,12 +174,24 @@ fn of_kind(
                 .push(Signal::Dense { cosine });
         }
     }
+    let ties = if kind == EntityKind::Person {
+        Ties::read(store, opts.now)?
+    } else {
+        Ties::default()
+    };
+    for (one, other) in &ties.sharing {
+        if let (Ok(i), Ok(j)) = (ids.binary_search(&one), ids.binary_search(&other)) {
+            let signals = pairs.entry((i, j)).or_default();
+            signals.insert(0, Signal::SharedIdentifier);
+        }
+    }
     let mut facts: HashMap<usize, usize> = HashMap::new();
     let mut ranked: Vec<Ranked> = Vec::new();
     for ((i, j), signals) in pairs {
         let (first, second) = (ids[i].clone(), ids[j].clone());
         if opts.exclude.contains(&(first.clone(), second.clone()))
             || opts.exclude.contains(&(second.clone(), first.clone()))
+            || ties.apart(&first, &second)
         {
             continue;
         }
@@ -189,6 +206,7 @@ fn of_kind(
             };
         }
         ranked.push(Ranked {
+            shared: signals.contains(&Signal::SharedIdentifier),
             named: signals.iter().any(|s| s.is_name()),
             facts: both,
             candidate: Candidate {
@@ -201,8 +219,9 @@ fn of_kind(
     }
     crate::sort::sort_by(&mut ranked, |left, right| {
         right
-            .named
-            .cmp(&left.named)
+            .shared
+            .cmp(&left.shared)
+            .then(right.named.cmp(&left.named))
             .then(right.facts.cmp(&left.facts))
             .then_with(|| left.candidate.a.cmp(&right.candidate.a))
             .then_with(|| left.candidate.b.cmp(&right.candidate.b))
@@ -213,6 +232,7 @@ fn of_kind(
 
 /// A candidate with its sort keys.
 struct Ranked {
+    shared: bool,
     named: bool,
     facts: usize,
     candidate: Candidate,

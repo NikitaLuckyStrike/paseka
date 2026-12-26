@@ -11,7 +11,7 @@ use paseka_garden::model::{EntityKind, FactId};
 use paseka_garden::store::OWNER;
 use paseka_garden::wire::c7;
 use support::{
-    OWNER_NAME, accept, account, all_rows, bulk_import, cand_of, done, entity, entity_id,
+    OWNER_NAME, about, accept, account, all_rows, bulk_import, cand_of, done, entity, entity_id,
     fact_saying, hint, identifier, identifiers, lexical_garden, merge, new, order, owner_garden,
     repeat, telling, undo, verdict,
 };
@@ -24,12 +24,6 @@ const B: &str = "1000000002";
 const C: &str = "1000000003";
 const D: &str = "1000000004";
 const E: &str = "1000000005";
-
-/// Accepts `req` at `at`; the entity its fact is about.
-fn about(g: &mut Garden, req: &c7::ProposeRequest, at: i64) -> String {
-    let id = accept(g, req, at);
-    g.store().fact(&FactId(id)).unwrap().unwrap().entity.0
-}
 
 /// The answer to `req`, proposed at `at` and processed the second after.
 fn answered(g: &mut Garden, req: &c7::ProposeRequest, at: i64) -> c7::ProposeResponse {

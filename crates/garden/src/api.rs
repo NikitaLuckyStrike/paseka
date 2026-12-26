@@ -1246,7 +1246,7 @@ impl<R: Retriever> Garden<R> {
             ((c.a, c.b, c.kind), signals, cosine)
         });
         let refused = store
-            .refused_pairs()?
+            .refused_pairs(now)?
             .into_iter()
             .map(|pair| (pair, vec![c7::MergeSignal::JudgedSame], None));
         for ((first, second, kind), signals, cosine) in new.chain(refused) {
@@ -2222,6 +2222,7 @@ fn at(as_of: Option<f64>, now: UnixTime) -> UnixTime {
 
 fn wire_signal(s: Signal) -> c7::MergeSignal {
     match s {
+        Signal::SharedIdentifier => c7::MergeSignal::SharedIdentifier,
         Signal::SameName => c7::MergeSignal::SameName,
         Signal::Translit => c7::MergeSignal::Translit,
         Signal::Inflection => c7::MergeSignal::Inflection,

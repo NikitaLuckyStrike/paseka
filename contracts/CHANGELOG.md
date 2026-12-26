@@ -6,6 +6,13 @@ enum value or operation; a field becoming required; a type or validation keyword
 `else`, `dependentRequired` or `dependentSchemas` added or changed) needs a major bump (minor while `0.x`), an entry
 here and an ADR with `Affects: contract:<id>`. `cargo xtask contracts --base <rev>` enforces it.
 
+## C7 0.35.0
+- `MergeSignal` gains `shared_identifier` (additive, ADR-0178 section 11): two people with a phone or an email in
+  common, whom `merge_take` offers before every other new pair. Two people who each have a Telegram account are
+  offered, also as a refused pair, only with one in common; `merges_refused` leaves the others out. A `pair` of
+  `who_question` may also be two such people of one whole name, without a `reason`. The descriptions say so.
+  Fixtures `MergeTakeResponse.shared_identifier` and `WhoQuestionResponse.accounts`.
+
 ## C7 0.34.0
 - New methods `who_question`, `who_answer` and `who_undo` (additive, ADR-0202 section 4): the owner is asked who a
   person is, one question at a time with the biggest card first, about two people the merge judge could not settle or

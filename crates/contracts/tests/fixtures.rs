@@ -472,6 +472,7 @@ fn c7_fixtures_match_the_types() {
     roundtrip::<c::MergeTakeResponse>("c7/valid/MergeTakeResponse.empty.json");
     roundtrip::<c::MergeTakeResponse>("c7/valid/MergeTakeResponse.one.json");
     roundtrip::<c::MergeTakeResponse>("c7/valid/MergeTakeResponse.refused.json");
+    roundtrip::<c::MergeTakeResponse>("c7/valid/MergeTakeResponse.shared_identifier.json");
     roundtrip::<c::MergeUndoRequest>("c7/valid/MergeUndoRequest.one.json");
     roundtrip::<c::MergeUndoResponse>("c7/valid/MergeUndoResponse.undone.json");
     roundtrip::<c::PeopleNamedRequest>("c7/valid/PeopleNamedRequest.two.json");
@@ -580,6 +581,7 @@ fn c7_fixtures_match_the_types() {
     roundtrip::<c::WhoAnswerResponse>("c7/valid/WhoAnswerResponse.kept.json");
     roundtrip::<c::WhoAnswerResponse>("c7/valid/WhoAnswerResponse.merged.json");
     roundtrip::<c::WhoQuestionRequest>("c7/valid/WhoQuestionRequest.next.json");
+    roundtrip::<c::WhoQuestionResponse>("c7/valid/WhoQuestionResponse.accounts.json");
     roundtrip::<c::WhoQuestionResponse>("c7/valid/WhoQuestionResponse.none.json");
     roundtrip::<c::WhoQuestionResponse>("c7/valid/WhoQuestionResponse.pair.json");
     roundtrip::<c::WhoQuestionResponse>("c7/valid/WhoQuestionResponse.unnamed.json");
