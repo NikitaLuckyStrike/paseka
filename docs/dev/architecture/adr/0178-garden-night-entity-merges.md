@@ -239,7 +239,9 @@ that `Store::unmerge` reverses, and `merge_verdicts` keeps every verdict on a pa
       split of its payload to undo. Both entries keep `OLD`'s payload. An answer is present when
       `NEW`'s journal holds as many entries of its payload or when what it makes one is one already,
       and its undo is pending while `NEW` holds no answer to undo; a `different` first undoes a merge
-      of the two that `NEW` made by itself. Both keep `OLD`'s payload too. A second run therefore
+      of the two that `NEW` made by itself. A `name` that one other person of `NEW` bears, whom the
+      import made of the records under it, merges the two, and one that several bear is refused. Both
+      entries keep `OLD`'s payload too. A second run therefore
       applies nothing. The command prints `applied <n> present <n> pending <n> refused <n>` and one
       line per entry applied in part, pending or refused with its id, kind and reason, no fact
       text: exit 0; a store failure exits 1, bad arguments or a missing store 2.

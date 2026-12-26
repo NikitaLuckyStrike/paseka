@@ -546,23 +546,27 @@ fn a_person_with_an_answer_stays_when_the_split_that_made_them_is_undone() {
     assert!(!undo(&mut g, split.split_id, NOW + 1).unwrap().gone);
 }
 
+/// Five records about `name`, `first` the number of the first.
+fn of_five(name: &str, first: usize) -> Vec<c7::ProposeRequest> {
+    let texts = [
+        "mends nets on the pier",
+        "bakes rye bread",
+        "teaches chess to beginners",
+        "owns a red bicycle",
+        "sings bass in a choir",
+    ];
+    let numbered = texts.iter().enumerate();
+    numbered
+        .map(|(i, text)| {
+            let fact = format!("{name} {text}.");
+            cand_of(name, c7::EntityKind::Person, &fact, first + i)
+        })
+        .collect()
+}
+
 /// The records of an archive about the unnamed Boat, Sis and Gull, five of each, and about Bob
 /// Quill, Skiff, Ash Ferry, Rowan Elm and Olga Dune.
 fn records() -> Vec<c7::ProposeRequest> {
-    let of_five = |name: &str, first: usize| {
-        let texts = [
-            "mends nets on the pier",
-            "bakes rye bread",
-            "teaches chess to beginners",
-            "owns a red bicycle",
-            "sings bass in a choir",
-        ];
-        let said = texts.iter().enumerate().map(|(i, text)| {
-            let fact = format!("{name} {text}.");
-            cand_of(name, c7::EntityKind::Person, &fact, first + i)
-        });
-        said.collect::<Vec<_>>()
-    };
     let mut out = of_five("Boat", 10);
     out.extend(of_five("Sis", 20));
     out.extend(of_five("Gull", 30));
@@ -657,4 +661,106 @@ fn a_rebuilt_garden_makes_two_namesakes_one_again() {
     );
     assert_eq!(state(&rebuilt, "p-boat-2", NOW + 2), None);
     takes_nothing_more(&mut rebuilt, &mut old, 1, NOW + 2);
+}
+
+/// A garden fed six records about Boat, an address among them, and, when `later`, two under the name
+/// Nora Vale, one with a later address.
+fn named_since(later: bool) -> Garden {
+    let person = c7::EntityKind::Person;
+    let address = |name: &str, text: &str, n: usize, from: i64| c7::ProposeRequest {
+        attribute: Some("address".into()),
+        valid_from: Some(from as f64),
+        ..cand_of(name, person, text, n)
+    };
+    let mut said = of_five("Boat", 10);
+    said.push(address("Boat", "Boat lives at 1 Elm Street.", 15, T0));
+    if later {
+        let moved = "Nora Vale lives at 2 Oak Street.";
+        said.push(address("Nora Vale", moved, 60, T0 + DAY));
+        said.push(cand_of("Nora Vale", person, "Nora Vale keeps bees.", 61));
+    }
+    let mut g = fed(false, &said);
+    settle(&mut g.store_mut(), DECIDED);
+    g
+}
+
+/// The old garden of [`named_since`], where the owner named Boat Nora Vale, with the answer's id.
+fn renamed() -> (Garden, u64) {
+    let mut g = named_since(false);
+    let name = is_named(&id_of(&g, "Boat"), "Nora Vale");
+    let answer = answered(&mut g, &name, DECIDED + 1);
+    (g, answer.answer_id)
+}
+
+#[test]
+fn a_rebuilt_garden_makes_the_person_named_one_with_whom_the_import_made_of_the_name() {
+    let (mut old, _) = renamed();
+    let mut rebuilt = named_since(true);
+    let (boat, nora) = (id_of(&rebuilt, "Boat"), id_of(&rebuilt, "Nora Vale"));
+    let at = DECIDED + 100;
+    let seen = at + 1_000;
+    let imported = [&boat, &nora].map(|id| state(&rebuilt, id, seen));
+    assert_eq!(
+        apply(&mut rebuilt, &mut old, at),
+        ["applied 1 present 0 pending 0 refused 0"]
+    );
+    assert_eq!(state(&rebuilt, &boat, seen), None);
+    let (name, aliases, texts) = state(&rebuilt, &nora, seen).unwrap();
+    assert_eq!(
+        (name.as_str(), aliases),
+        ("Nora Vale", vec!["Boat".to_owned()])
+    );
+    assert_eq!(texts.len(), 7, "one address gave way: {texts:?}");
+    assert_eq!(
+        payloads(&rebuilt.store().decisions().unwrap()),
+        payloads(&old.store().decisions().unwrap())
+    );
+    takes_nothing_more(&mut rebuilt, &mut old, 1, at + 1);
+
+    let first_answer = 1;
+    let people = undone(&mut rebuilt, first_answer, at + 2).unwrap();
+    assert_eq!(people, std::slice::from_ref(&boat));
+    assert_eq!([&boat, &nora].map(|id| state(&rebuilt, id, seen)), imported);
+}
+
+#[test]
+fn a_rebuilt_garden_takes_back_a_name_with_the_merge_it_made() {
+    let (mut old, answer_id) = renamed();
+    undone(&mut old, answer_id, DECIDED + 2).unwrap();
+    let mut rebuilt = named_since(true);
+    let (boat, nora) = (id_of(&rebuilt, "Boat"), id_of(&rebuilt, "Nora Vale"));
+    let at = DECIDED + 100;
+    let seen = at + 1_000;
+    let imported = [&boat, &nora].map(|id| state(&rebuilt, id, seen));
+    assert_eq!(
+        apply(&mut rebuilt, &mut old, at),
+        ["applied 2 present 0 pending 0 refused 0"]
+    );
+    assert_eq!([&boat, &nora].map(|id| state(&rebuilt, id, seen)), imported);
+    assert_eq!(
+        payloads(&rebuilt.store().decisions().unwrap()),
+        payloads(&old.store().decisions().unwrap())
+    );
+    takes_nothing_more(&mut rebuilt, &mut old, 2, at + 1);
+}
+
+#[test]
+fn a_rebuilt_garden_refuses_a_name_that_several_people_bear() {
+    let mut old = unresolved_garden(&[("p-boat", "Boat")], &facts("p-boat", 5));
+    answered(&mut old, &is_named("p-boat", "Nora Vale"), NOW);
+    let imported = [
+        ("p-boat", "Boat"),
+        ("p-nora", "Nora Vale"),
+        ("p-nora-2", "Nora Vale"),
+    ];
+    let mut rebuilt = unresolved_garden(&imported, &facts("p-boat", 5));
+    let rows = all_rows(rebuilt.store());
+    assert_eq!(
+        apply(&mut rebuilt, &mut old, NOW + 1),
+        [
+            "applied 0 present 0 pending 0 refused 1",
+            "1 answer refused: name given: 2 matches"
+        ]
+    );
+    assert_eq!(all_rows(rebuilt.store()), rows);
 }

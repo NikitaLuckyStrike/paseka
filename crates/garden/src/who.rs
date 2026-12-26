@@ -558,10 +558,20 @@ fn join(
     })
 }
 
+/// The live people other than `one` who bear `name` ([`Names::equal`]), by id.
+pub(crate) fn bearers(
+    store: &Store,
+    one: &EntityId,
+    name: &str,
+) -> Result<Vec<Entity>, StoreError> {
+    let mut found = Names::new(store, Some(EntityKind::Person)).equal(name)?;
+    found.retain(|e| e.id != *one);
+    Ok(found)
+}
+
 /// Gives the person `one` the name `name`; the old one becomes an alias.
 fn rename(store: &mut Store, one: &Entity, name: &str) -> Result<(), Refused> {
-    let bearers = Names::new(store, Some(EntityKind::Person)).equal(name)?;
-    if let Some(bearer) = bearers.iter().find(|e| e.id != one.id) {
+    if let Some(bearer) = bearers(store, &one.id, name)?.first() {
         return Err(Refused::Invalid(format!(
             "{name} is a person of the garden, {} (entity {}): answer `person` if it is them",
             bearer.name, bearer.id.0

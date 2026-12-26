@@ -624,6 +624,14 @@ impl<T> Lookup<T> {
             Self::Many(n) => Err(Outcome::Refused(format!("{what}: {n} matches"))),
         }
     }
+
+    /// The one match or `None` without any; `refused` with more.
+    fn at_most_one(self, what: &str) -> Result<Option<T>, Outcome> {
+        match self {
+            Self::Missing => Ok(None),
+            found => found.one(what).map(Some),
+        }
+    }
 }
 
 /// Performs the old journal's decision `d`, the `nth` of its kind on its keys, again at `at`.
@@ -1093,7 +1101,8 @@ fn replay_unsplit(
 /// An answer of who a person is, or its undo: present when the store's journal already holds `nth`
 /// entries of its payload, or when the people it makes one, or the person and the name it gives,
 /// are one already; pending while a person, or for an undo the answer, is missing; else
-/// [`who::settle`] or [`who::take_back`], whose entry keeps the old journal's payload.
+/// [`who::settle`] or [`who::take_back`], whose entry keeps the old journal's payload. A `name` that
+/// one other person bears merges the two as the answer `person` does; refused when several bear it.
 fn replay_answer(
     s: &mut Store,
     d: &Decision,
@@ -1146,11 +1155,22 @@ fn replay_answer(
         ("name", Some(name), None) => Answer::Name(name),
         _ => return Err(unreadable("answer")),
     };
-    if let Answer::Name(name) = answer
-        && s.entity(&one)?.is_some_and(|e| e.name == name)
-    {
-        return Ok(Outcome::Present);
-    }
+    // The import makes a person of its own of the records under the name given.
+    let bearer = match answer {
+        Answer::Name(name) => {
+            if s.entity(&one)?.is_some_and(|e| e.name == name) {
+                return Ok(Outcome::Present);
+            }
+            match Lookup::of(who::bearers(s, &one, name)?).at_most_one("name given") {
+                Ok(bearer) => bearer,
+                Err(left) => return Ok(left),
+            }
+        }
+        _ => None,
+    };
+    let answer = bearer
+        .as_ref()
+        .map_or(answer, |bearer| Answer::Person(&bearer.id));
     let mut people = vec![one];
     if !matches!(answer, Answer::Person(_)) {
         people.extend(other.clone());
@@ -1193,10 +1213,7 @@ fn two_of_keys(
             }
         }
     }
-    Ok(match Lookup::of(pairs) {
-        Lookup::Missing => Ok(None),
-        found => found.one("people").map(Some),
-    })
+    Ok(Lookup::of(pairs).at_most_one("people"))
 }
 
 /// Two entities.
