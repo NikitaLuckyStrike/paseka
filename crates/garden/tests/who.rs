@@ -1,7 +1,8 @@
 //! The questions of who a person is (C7 `who_question`, `who_answer` and `who_undo`, ADR-0202
 //! section 4): whom the owner is asked about and in what order, what a question tells, what each
-//! answer changes and how it is undone, what is refused, and a garden rebuilt from the archive that
-//! takes the answers again. All people are fictional.
+//! answer changes and how it is undone, what is refused, people of one name with a Telegram account
+//! each, and a garden rebuilt from the archive that takes the answers again. All people are
+//! fictional.
 
 #![allow(missing_docs, clippy::unwrap_used, clippy::cast_precision_loss)]
 
@@ -13,7 +14,7 @@ use paseka_garden::model::{EntityKind, Fact, Sensitivity};
 use paseka_garden::store::{MergeOrigin, OWNER, Sameness};
 use paseka_garden::wire::c7;
 use support::{
-    DECIDED, MERGE_JUDGE, T0, accept, account, all_rows, apply, attributed, cand_of, entity,
+    DECIDED, MERGE_JUDGE, T0, about, accept, account, all_rows, apply, attributed, cand_of, entity,
     entity_id, entity_named, fact, fed, lexical, lexical_garden, merge, merge_take, merge_verdict,
     new, order, pair_ids, payloads, people_store, posted, settle, space, takes_nothing_more,
     telling, undo, unresolved_garden,
@@ -54,7 +55,12 @@ fn asked(g: &Garden) -> c7::WhoQuestionResponse {
 
 /// The ids of the people of the next question, none without one, and the number open.
 fn next(g: &Garden) -> (Vec<String>, u64) {
-    let asked = asked(g);
+    next_at(g, SEEN)
+}
+
+/// [`next`] as asked at `at`.
+fn next_at(g: &Garden, at: i64) -> (Vec<String>, u64) {
+    let asked = g.garden_who_question(at).unwrap();
     let people = asked.question.map_or_else(Vec::new, |q| q.people);
     (people.into_iter().map(|p| p.entity).collect(), asked.open)
 }
@@ -546,6 +552,109 @@ fn a_person_with_an_answer_stays_when_the_split_that_made_them_is_undone() {
     assert!(!undo(&mut g, split.split_id, NOW + 1).unwrap().gone);
 }
 
+/// The Telegram ids of two people of one name.
+const ACCOUNTS: [&str; 2] = ["1000000001", "1000000002"];
+
+/// A garden of two people called `names`, each with an account of [`ACCOUNTS`] and one fact, the
+/// first with `more` facts besides; their ids, the first one's first.
+fn doubles(names: [&str; 2], more: i64) -> (Garden, [String; 2]) {
+    let mut g = lexical_garden(&[], &[]);
+    let first = telling(names[0], "Rows at dawn.", 1, &[account(ACCOUNTS[0])]);
+    let first = about(&mut g, &first, T0);
+    let second = telling(names[1], "Sews sails.", 2, &[account(ACCOUNTS[1])]);
+    let second = about(&mut g, &second, T0);
+    assert_ne!(first, second);
+    settle(&mut g.store_mut(), T0);
+    g.store_mut().insert_facts(&facts(&first, more)).unwrap();
+    (g, [first, second])
+}
+
+/// `ids` in the order a question has them.
+fn by_id(ids: &[String]) -> Vec<String> {
+    let mut ids = ids.to_vec();
+    ids.sort();
+    ids
+}
+
+#[test]
+fn people_of_one_whole_name_with_an_account_each_are_asked_about_until_an_answer_stands() {
+    let (mut g, pair) = doubles(["Nora Vale", "N\u{f3}ra Vale"], 4);
+    let ids = by_id(&pair);
+    assert_eq!(pair_ids(&merge_take(&g, SEEN)), [] as [(String, String); 0]);
+    let question = asked(&g).question.unwrap();
+    assert_eq!(
+        (question.kind, question.reason),
+        (c7::WhoQuestionKind::Pair, None)
+    );
+    let before = pair.each_ref().map(|id| state(&g, id, SEEN));
+    for (answer, at) in [
+        (c7::WhoAnswerKind::Same, NOW),
+        (c7::WhoAnswerKind::Different, NOW + 10),
+        (c7::WhoAnswerKind::Unknown, NOW + 20),
+    ] {
+        assert_eq!(next(&g), (ids.clone(), 1), "{answer:?}");
+        let req = said(&[ids[1].as_str(), ids[0].as_str()], answer);
+        let given = answered(&mut g, &req, at);
+        assert_eq!(next(&g), (Vec::new(), 0), "{answer:?}");
+        assert_eq!(undone(&mut g, given.answer_id, at + 1).unwrap(), ids);
+        assert_eq!(pair.each_ref().map(|id| state(&g, id, SEEN)), before);
+    }
+    assert_eq!(next(&g), (ids, 1));
+}
+
+#[test]
+fn a_first_name_or_a_small_card_in_common_raises_no_question() {
+    let (g, _) = doubles(["Olga", "Olga"], 4);
+    assert_eq!(next(&g), (Vec::new(), 0));
+    let (g, _) = doubles(["Nora Vale", "Nora Vale"], 3);
+    assert_eq!(next(&g), (Vec::new(), 0));
+}
+
+#[test]
+fn namesakes_with_a_phone_in_common_go_to_the_judge_and_not_to_the_owner() {
+    let (mut g, pair) = doubles(["Nora Vale", "Nora Vale"], 4);
+    let ids = by_id(&pair);
+    assert_eq!(next(&g), (ids.clone(), 1));
+    let phone = |id: &String| {
+        let answers = fact(&format!("{id}-phone"), id, "Call +1 555 010 0200.", T0, T0);
+        attributed("phone", answers)
+    };
+    let told = pair.each_ref().map(phone);
+    g.store_mut().insert_facts(&told).unwrap();
+    assert_eq!(next(&g), (Vec::new(), 0));
+    let offered = pair_ids(&merge_take(&g, SEEN));
+    assert_eq!(offered, [(ids[0].clone(), ids[1].clone())]);
+}
+
+#[test]
+fn a_verdict_different_keeps_namesakes_from_the_owner_and_a_later_unsure_asks_once() {
+    let (mut g, pair) = doubles(["Nora Vale", "Nora Vale"], 4);
+    judge(&mut g, &pair[0], &pair[1], Sameness::Different);
+    assert_eq!(next(&g), (Vec::new(), 0));
+    judge(&mut g, &pair[0], &pair[1], Sameness::Unsure);
+    assert_eq!(next(&g), (by_id(&pair), 1));
+    let reason = asked(&g).question.unwrap().reason;
+    assert_eq!(reason.as_deref(), Some("scripted reason"));
+}
+
+#[test]
+fn a_split_keeps_namesakes_from_the_owner_until_it_is_undone() {
+    let mut g = lexical_garden(&[], &[]);
+    let first = telling("Nora Vale", "Rows at dawn.", 1, &[account(ACCOUNTS[0])]);
+    let one = about(&mut g, &first, T0);
+    g.store_mut().insert_facts(&facts(&one, 6)).unwrap();
+    let moved = format!("{one}-0");
+    let split = g
+        .garden_split(&order(&one, &[moved.as_str()], new("Nora Vale")), NOW)
+        .unwrap();
+    let second = telling("Nora Vale", "Sews sails.", 2, &[account(ACCOUNTS[1])]);
+    assert_eq!(about(&mut g, &second, NOW + 1), split.into);
+    assert_eq!(next(&g), (Vec::new(), 0));
+
+    undo(&mut g, split.split_id, NOW + 2).unwrap();
+    assert_eq!(next(&g), (by_id(&[one, split.into]), 1));
+}
+
 /// Five records about `name`, `first` the number of the first.
 fn of_five(name: &str, first: usize) -> Vec<c7::ProposeRequest> {
     let texts = [
@@ -742,6 +851,85 @@ fn a_rebuilt_garden_takes_back_a_name_with_the_merge_it_made() {
         payloads(&old.store().decisions().unwrap())
     );
     takes_nothing_more(&mut rebuilt, &mut old, 2, at + 1);
+}
+
+/// A garden fed five records about one Nora Vale and one about another, each with an account of
+/// [`ACCOUNTS`].
+fn fed_doubles() -> Garden {
+    let mut records = of_five("Nora Vale", 10);
+    for c in &mut records {
+        c.identifiers = Some(vec![account(ACCOUNTS[0])]);
+    }
+    let bees = "Nora Vale keeps bees.";
+    records.push(telling("Nora Vale", bees, 20, &[account(ACCOUNTS[1])]));
+    let mut g = fed(false, &records);
+    settle(&mut g.store_mut(), DECIDED);
+    g
+}
+
+#[test]
+fn a_rebuilt_garden_takes_an_answer_about_people_with_an_account_each_and_undoes_it() {
+    let at = DECIDED + 100;
+    let seen = at + 1_000;
+    for answer in [
+        c7::WhoAnswerKind::Same,
+        c7::WhoAnswerKind::Different,
+        c7::WhoAnswerKind::Unknown,
+    ] {
+        let (mut old, mut rebuilt) = (fed_doubles(), fed_doubles());
+        let (ids, open) = next_at(&old, DECIDED);
+        assert_eq!((ids.len(), open), (2, 1));
+        let people: Vec<&str> = ids.iter().map(String::as_str).collect();
+        answered(&mut old, &said(&people, answer), DECIDED + 1);
+
+        assert_eq!(
+            apply(&mut rebuilt, &mut old, at),
+            ["applied 1 present 0 pending 0 refused 0"]
+        );
+        for id in &people {
+            assert_eq!(state(&rebuilt, id, seen), state(&old, id, seen));
+        }
+        assert_eq!(next_at(&rebuilt, seen), (Vec::new(), 0), "{answer:?}");
+        takes_nothing_more(&mut rebuilt, &mut old, 1, at + 1);
+
+        let first_answer = 1;
+        assert_eq!(undone(&mut rebuilt, first_answer, at + 2).unwrap(), ids);
+        assert_eq!(next_at(&rebuilt, seen), (ids, 1), "{answer:?}");
+    }
+}
+
+#[test]
+fn a_rebuilt_garden_asks_about_one_named_by_a_merge_only_after_the_undo() {
+    let records = of_five("Boat", 10);
+    let mut old = fed(false, &records);
+    settle(&mut old.store_mut(), DECIDED);
+    let name = is_named(&id_of(&old, "Boat"), "Sk\u{e9}rry");
+    answered(&mut old, &name, DECIDED + 1);
+
+    let bees = cand_of("Skerry", c7::EntityKind::Person, "Skerry keeps bees.", 20);
+    let mut rebuilt = fed(false, &[records, vec![bees]].concat());
+    settle(&mut rebuilt.store_mut(), DECIDED);
+    let (boat, skerry) = (id_of(&rebuilt, "Boat"), id_of(&rebuilt, "Skerry"));
+    let at = DECIDED + 100;
+    let seen = at + 1_000;
+    let imported = [&boat, &skerry].map(|id| state(&rebuilt, id, seen));
+    assert_eq!(
+        apply(&mut rebuilt, &mut old, at),
+        ["applied 1 present 0 pending 0 refused 0"]
+    );
+    let (name, aliases, texts) = state(&rebuilt, &skerry, seen).unwrap();
+    assert_eq!((name.as_str(), texts.len()), ("Skerry", 6));
+    assert_eq!(aliases, ["Boat", "Sk\u{e9}rry"]);
+    assert_eq!(next_at(&rebuilt, seen), (Vec::new(), 0));
+
+    let first_answer = 1;
+    let people = undone(&mut rebuilt, first_answer, at + 1).unwrap();
+    assert_eq!(people, std::slice::from_ref(&boat));
+    assert_eq!(
+        [&boat, &skerry].map(|id| state(&rebuilt, id, seen)),
+        imported
+    );
+    assert_eq!(next_at(&rebuilt, seen), (people, 1));
 }
 
 #[test]

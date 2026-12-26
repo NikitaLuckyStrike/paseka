@@ -23,11 +23,13 @@ that `Store::unmerge` reverses, and `merge_verdicts` keeps every verdict on a pa
    items, that are not merged away: every token of the shorter of two of their names or aliases
    matches a distinct token of the other (equal, equal transliteration, equal Russian stem, one
    full given name of the word list, or the edge's one-edit rule), or one is among the nearest
-   entities of the other by the mean vector of its current facts under the embedder's model.
-   Name pairs come first, then pairs with more current facts. Namesakes with other surnames are
-   not paired. A pair with a verdict is no candidate again, unless it is a refused pair: its newest
-   verdict is `same` without a merge, both entities are live and of one kind, and neither a split
-   between them nor an answer of the owner that they are two (ADR-0202 section 4) stands
+   entities of the other by the mean vector of its current facts under the embedder's model, or two
+   people have a phone or an email in common (section 11). Pairs with one in common come first, then
+   name pairs, then pairs with more current facts. Namesakes with other surnames are not paired, nor
+   are two people whom their Telegram accounts keep apart (section 11). A pair with a verdict is no
+   candidate again, unless it is a refused pair: its newest verdict is `same` without a merge, both
+   entities are live and of one kind, neither a split between them nor an answer of the owner that
+   they are two (ADR-0202 section 4) stands, and their accounts do not keep them apart
    (`Store::refused_pairs`). Such an answer keeps the pair from the candidates too. A refused pair is offered again whatever its names and
    vectors say now, with the one signal `judged_same`, until it merges or gets another verdict.
 
@@ -240,7 +242,9 @@ that `Store::unmerge` reverses, and `merge_verdicts` keeps every verdict on a pa
       `NEW`'s journal holds as many entries of its payload or when what it makes one is one already,
       and its undo is pending while `NEW` holds no answer to undo; a `different` first undoes a merge
       of the two that `NEW` made by itself. A `name` that one other person of `NEW` bears, whom the
-      import made of the records under it, merges the two, and one that several bear is refused. Both
+      import made of the records under it, merges the two, and one that several bear is refused. The
+      name as the owner spelled it becomes an alias of that person if they lack it, the question about
+      them counts as answered, and the undo of the answer takes both back. Both
       entries keep `OLD`'s payload too. A second run therefore
       applies nothing. The command prints `applied <n> present <n> pending <n> refused <n>` and one
       line per entry applied in part, pending or refused with its id, kind and reason, no fact
@@ -264,6 +268,18 @@ that `Store::unmerge` reverses, and `merge_verdicts` keeps every verdict on a pa
       hold several Telegram ids; one id has one live holder, so an id another person holds is not
       written on the person the owner picked. A phone or an email finds nobody: a family or an office
       shares it.
+    - Two live people with a phone or an email in common are a candidate pair of section 1, whatever
+      their names, with the signal `shared_identifier` beside its others (`identifiers::Ties`). A
+      person's phones and emails are the stored ones and those in the texts of their current facts
+      whose attribute names a phone or an email. They are compared in their one form, so a number
+      without `+` and its country code is not compared. A pair already judged is not judged again
+      because of one in common.
+    - Two people who each hold a Telegram id are kept apart: neither a new candidate nor a refused
+      pair unless they have a phone or an email in common. When they bear one whole name of two words
+      or more, equal or equal in transliteration, `who_question` asks the owner about them as a
+      `pair` without a `reason`, by the other rules of ADR-0202 section 4, unless the newest verdict
+      on them is `different` or a split or an answer keeps them apart. A single name in common raises
+      no question.
     - A merge moves no identifier: the row stays on its entity and a reader looks through
       `merged_into`, so the survivor answers for both sides and an undo gives each side its own. What
       was learned after the merge, identifiers and aliases, stays with the survivor.
@@ -304,3 +320,6 @@ that `Store::unmerge` reverses, and `merge_verdicts` keeps every verdict on a pa
 - C7 0.33.0 gains `ProposeRequest.identifiers`, an additive change. Schema 28 adds
   `person_identifiers` and `split_identifiers`. A person is found by their Telegram account under any
   name, and two people of one name with different accounts stay two.
+- C7 0.35.0 gains the signal `shared_identifier` and a wider `pair` of `who_question`, an additive
+  change. The schema stays as it is. A person filed under two unlike names is found by a phone or an
+  email, and namesakes with an account each cost no call of the judge: the owner settles them.

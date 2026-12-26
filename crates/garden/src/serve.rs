@@ -1167,7 +1167,7 @@ impl<C: Clock> Server<C> {
             reconcile: Some(crate::judge::stats(g.store()).map_err(|e| failure(&e.into()))?),
             merges_refused: Some(
                 g.store()
-                    .refused_pairs()
+                    .refused_pairs(self.clock.now())
                     .map_err(|e| failure(&e.into()))?
                     .len() as u64,
             ),

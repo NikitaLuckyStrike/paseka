@@ -457,6 +457,8 @@ the rank order of stage d's supersede rule until nothing clashes. `different` an
 recorded. Every verdict handed over is recorded, and the garden offers a judged pair again only when
 its last verdict is `same` and the store refused the merge: such pairs come after the new ones, each
 night until they merge or get another verdict. The garden's `health` counts them as `merges_refused`.
+Two people who each have a Telegram account are offered only with a phone or an email in common, and
+people with one in common come before every other new pair.
 
 A pair the answer leaves out, names twice or names with a defective item stays undecided; an
 answer that decides no pair is malformed, asked once more, then its pairs are left. A left pair

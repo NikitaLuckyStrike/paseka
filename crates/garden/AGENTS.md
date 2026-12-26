@@ -101,14 +101,17 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   more, code that changes an interval in place would leave two open homes marked.
 - `who` answers C7 `who_question`, `who_answer` and `who_undo` (ADR-0202 section 4) over
   `who_answers`. `who::questions` is the one rule of who is asked about, derived at each read from
-  `Store::unsettled_pairs`, the names (`who::names_someone` over `given_names.txt`, so a lone word the
-  list lacks is no name) and the standing answers. The merge of an answer has the origin
-  `decisions::ANSWERED` and `Store::unmerge_answered` reverses it without a verdict. A name changes
-  through `who::rename` alone, so a merge is found again by the names of `merge_journal`, not by those
-  of the entities now. `decisions apply` turns a `name` that another person bears (`who::bearers`)
-  into a merge: the row says `person`, its payload the `name` of the old journal; the C7 answer
-  refuses it. `who::rank` puts first the facts with a word of `telling_words.txt`, Russian ones by
-  `morph::stem`. `who::identifies` keeps phones, emails and account numbers out of a question.
+  `Store::unsettled_pairs`, the people of one whole name whom their accounts keep from the judge
+  (`who::namesakes`), the names (`who::names_someone` over `given_names.txt`, so a lone word the
+  list lacks is no name) and the standing answers (`who::closed`). The merge of an answer has the
+  origin `decisions::ANSWERED` and `Store::unmerge_answered` reverses it without a verdict. A name
+  changes through `who::rename` alone, so a merge is found again by the names of `merge_journal`,
+  not by those of the entities now. `decisions apply` turns a `name` that another person bears
+  (`who::bearers`) into a merge: the row says `person`, its payload the `name` of the old journal,
+  by which `who::closed` asks about the bearer no more, `who::settle` makes the spelling an alias of
+  theirs and `who::take_back` takes it off; the C7 answer refuses it. `who::rank` puts first the
+  facts with a word of `telling_words.txt`, Russian ones by `morph::stem`. `who::identifies` keeps
+  phones, emails and account numbers out of a question.
 - `Store::merge_entities` never merges the owner's entity (`store::OWNER`) away: asked as
   `from`, the other entity merges into it, and the night's survivor choice keeps it too.
 - `Store::merge_across_kinds` is the one way to merge two entities of two kinds, used by
@@ -153,8 +156,8 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   a pair, never replaced; `Store::judged_pairs` gives `merge::candidates` its `exclude`: these
   pairs, those of the splits not undone and those a standing `different` of `who_answers` keeps apart. `Store::refused_pairs` is the one definition of a
   refused pair, for `merge_take` and `health.merges_refused`: the newest verdict is `same` without a
-  merge, both entities are live and of one kind, and neither a split between them nor such an answer
-  stands.
+  merge, both entities are live and of one kind, neither a split between them nor such an answer
+  stands, and `identifiers::Ties::apart` does not hold.
 - `Store::split` (C7 `split`, ADR-0178 section 10) moves listed facts of an entity to another and
   `Store::unsplit` (C7 `split_undo`) reverses it by the row of `split_journal`; both move facts by
   `store::merges::move_facts`, as merges and unmerges do, which refuses a clash naming every pair.
@@ -182,7 +185,11 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   was written on, so every reader looks through `merged_into` and a merge touches none.
   `Edge::name` asks for the holder of a Telegram id after the owner's names and before the id and
   the name; a name does not find a person who holds other Telegram ids only. `identifiers::learn`
-  runs in the unit of work that settles a candidate as accepted or duplicate. No error, log line or
+  runs in the unit of work that settles a candidate as accepted or duplicate. `identifiers::Ties` reads
+  which live people have a phone or an email in common, from the stored ones and from the texts of
+  current facts whose attribute names one (`identifiers::read`), and `Ties::apart` is the one rule that
+  two people with a Telegram id each and none in common are two: for `merge::candidates`,
+  `Store::refused_pairs` and `who::namesakes`. No error, log line or
   counter may hold a value: the errors name only the type.
 - `propose` is the seedbed write, `Edge::seed`, one unit of work (ADR-0055 sections 2 and 4):
   the edge's refusal screen runs, and a candidate it refuses or one already past its expiry is
@@ -467,8 +474,9 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   or aliases to a distinct token of the other (equal, equal `translit`, equal Russian stem, one
   full given name of `src/given_names.txt`, or the edge's one-edit rule), or is among the
   `dense_k` nearest of one by the mean of its current facts' vectors of `model`, for a kind of
-  at most `dense_max_entities`. Name pairs come before dense-only ones, then more current facts
-  of both, then ids. `merge_take` is its only caller in the daemon.
+  at most `dense_max_entities`, or two people of `identifiers::Ties::sharing`; `Ties::apart` leaves a
+  pair out. Pairs with a shared identifier come first, then name pairs, then dense-only ones, each
+  with more current facts of both first, then by ids. `merge_take` is its only caller in the daemon.
 - `merge_take` and `merge_done` (ADR-0178) are the garden's side of the night's entity merges;
   the judge runs in the engine. `merge_take` only reads: `merge::candidates` outside
   `Store::judged_pairs`, dense with the ready helper's model only, then `Store::refused_pairs`, the

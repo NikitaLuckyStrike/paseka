@@ -16,6 +16,7 @@ use super::unit::Unit;
 use super::visibility::{LinkReason, link, same_visibility};
 use super::{OWNER, Store, StoreError, invalid};
 use crate::decisions::{DecisionKind, merge_payload, owner_asked, record};
+use crate::identifiers::Ties;
 use crate::model::{Attrs, Entity, EntityId, EntityKind, Fact, FactId, UnixTime};
 use crate::summary;
 
@@ -26,6 +27,15 @@ const KEPT_APART: &str = "
         max(coalesce(x.merged_into, x.id), coalesce(y.merged_into, y.id)) AS b
     FROM who_answers w JOIN entities x ON x.id = w.entity JOIN entities y ON y.id = w.other
     WHERE w.answer = 'different' AND w.undone_at IS NULL";
+
+/// The pairs `a`, `b` of a split that is not undone, the smaller id first.
+const SPLIT_APART: &str = "
+    SELECT min(entity, into_entity) AS a, max(entity, into_entity) AS b FROM split_journal
+    WHERE undone_at IS NULL";
+
+/// The verdict `v` is the newest on its pair.
+const LAST_VERDICT: &str = "NOT EXISTS (
+    SELECT 1 FROM merge_verdicts n WHERE n.a = v.a AND n.b = v.b AND n.id > v.id)";
 
 /// Who asked for a merge and why, as its journal row records it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -381,38 +391,51 @@ impl Store {
     ///
     /// SQLite errors.
     pub fn judged_pairs(&self) -> Result<HashSet<(EntityId, EntityId)>, StoreError> {
-        let rows: Vec<(String, String)> = self
-            .conn
-            .prepare(&format!(
-                "SELECT a, b FROM merge_verdicts
-                 UNION
-                 SELECT min(entity, into_entity), max(entity, into_entity) FROM split_journal
-                 WHERE undone_at IS NULL
-                 UNION {KEPT_APART}"
-            ))?
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<Result<_, _>>()?;
-        Ok(rows
-            .into_iter()
-            .map(|(a, b)| (EntityId(a), EntityId(b)))
-            .collect())
+        self.pairs_or_apart("SELECT a, b FROM merge_verdicts")
     }
 
-    /// The refused pairs, the smaller id first, each with the kind of both: the newest verdict on
-    /// the pair is `same` without a merge, both entities are live and of one kind, no split between
-    /// them stands and no answer of the owner keeps them apart. The pair judged longest ago comes
-    /// first.
+    /// Every pair of entities told apart, the smaller id first: by the newest verdict on it, by a
+    /// split that is not undone or by the owner's answer.
+    pub(crate) fn parted_pairs(&self) -> Result<HashSet<(EntityId, EntityId)>, StoreError> {
+        self.pairs_or_apart(&format!(
+            "SELECT v.a, v.b FROM merge_verdicts v
+             WHERE v.verdict = 'different' AND {LAST_VERDICT}"
+        ))
+    }
+
+    /// The pairs the query `verdicts` selects, those of [`SPLIT_APART`] and those of
+    /// [`KEPT_APART`].
+    fn pairs_or_apart(&self, verdicts: &str) -> Result<HashSet<(EntityId, EntityId)>, StoreError> {
+        let sql = format!("{verdicts} UNION {SPLIT_APART} UNION {KEPT_APART}");
+        let mut select = self.conn.prepare(&sql)?;
+        let rows = select.query_map([], |r| {
+            Ok((r.get(0).map(EntityId)?, r.get(1).map(EntityId)?))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The refused pairs at `now`, the smaller id first, each with the kind of both: the newest
+    /// verdict on the pair is `same` without a merge, both entities are live and of one kind, no
+    /// split between them stands, no answer of the owner keeps them apart and they are no two
+    /// people by their Telegram ids. The pair judged longest ago comes first.
     ///
     /// # Errors
     ///
     /// SQLite errors or an undecodable row.
-    pub fn refused_pairs(&self) -> Result<Vec<(EntityId, EntityId, EntityKind)>, StoreError> {
-        let pairs = self.unsettled_pairs(Sameness::Same)?.into_iter();
-        Ok(pairs.map(|p| (p.a, p.b, p.kind)).collect())
+    pub fn refused_pairs(
+        &self,
+        now: UnixTime,
+    ) -> Result<Vec<(EntityId, EntityId, EntityKind)>, StoreError> {
+        let mut pairs = self.unsettled_pairs(Sameness::Same)?;
+        if pairs.iter().any(|p| p.kind == EntityKind::Person) {
+            let ties = Ties::read(self, now)?;
+            pairs.retain(|p| !ties.apart(&p.a, &p.b));
+        }
+        Ok(pairs.into_iter().map(|p| (p.a, p.b, p.kind)).collect())
     }
 
-    /// The pairs whose newest verdict is `newest` with no merge, under the other conditions of
-    /// [`Store::refused_pairs`] and in its order.
+    /// The pairs whose newest verdict is `newest` with no merge, whatever the Telegram ids of the
+    /// two, under the other conditions of [`Store::refused_pairs`] and in its order.
     ///
     /// # Errors
     ///
@@ -426,12 +449,8 @@ impl Store {
                  JOIN entities b ON b.id = v.b
                  WHERE v.verdict = ?1 AND v.merge IS NULL
                    AND a.merged_into IS NULL AND b.merged_into IS NULL AND a.kind = b.kind
-                   AND NOT EXISTS (SELECT 1 FROM merge_verdicts n
-                                   WHERE n.a = v.a AND n.b = v.b AND n.id > v.id)
-                   AND NOT EXISTS (SELECT 1 FROM split_journal s
-                                   WHERE s.undone_at IS NULL
-                                     AND min(s.entity, s.into_entity) = v.a
-                                     AND max(s.entity, s.into_entity) = v.b)
+                   AND {LAST_VERDICT}
+                   AND NOT EXISTS (SELECT 1 FROM ({SPLIT_APART}) s WHERE s.a = v.a AND s.b = v.b)
                    AND NOT EXISTS (SELECT 1 FROM ({KEPT_APART}) k WHERE k.a = v.a AND k.b = v.b)
                  ORDER BY v.id"
             ))?

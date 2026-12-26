@@ -1102,7 +1102,8 @@ fn replay_unsplit(
 /// entries of its payload, or when the people it makes one, or the person and the name it gives,
 /// are one already; pending while a person, or for an undo the answer, is missing; else
 /// [`who::settle`] or [`who::take_back`], whose entry keeps the old journal's payload. A `name` that
-/// one other person bears merges the two as the answer `person` does; refused when several bear it.
+/// one other person bears merges the two as the answer `person` does and is a name of theirs from
+/// then on; refused when several bear it.
 fn replay_answer(
     s: &mut Store,
     d: &Decision,

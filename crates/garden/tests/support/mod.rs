@@ -353,6 +353,12 @@ pub(crate) fn accept(g: &mut Garden, req: &c7::ProposeRequest, now: i64) -> Stri
     outcome.fact_id.clone().unwrap()
 }
 
+/// Accepts `req` at `at` ([`accept`]); the entity its fact is about.
+pub(crate) fn about(g: &mut Garden, req: &c7::ProposeRequest, at: i64) -> String {
+    let id = accept(g, req, at);
+    g.store().fact(&FactId(id)).unwrap().unwrap().entity.0
+}
+
 /// The judge of [`done`].
 pub(crate) const JUDGE: &str = "scripted judge-v1";
 
