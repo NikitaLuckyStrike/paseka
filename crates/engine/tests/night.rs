@@ -1663,6 +1663,35 @@ fn the_forget_queue_is_cleared_without_a_model() {
     assert_eq!(rig.turns(), 0);
 }
 
+/// A second run in a state directory that a run works in ends with the reason and calls nobody; a
+/// dry run needs no lock, and the file a killed run left holds nobody back.
+#[test]
+fn a_run_in_a_state_directory_another_run_works_in_calls_nobody() {
+    let rig = Rig::new(
+        (1..=3).map(|n| turn(&history_answer(n), 500, 80)).collect(),
+        history(),
+    );
+    let settings = rig.settings();
+    let dir = settings.state.clone().unwrap();
+    let held = night::state::hold(&dir).unwrap();
+    let (stop, totals, path) = rig.run(&settings, &[Stage::Forget, Stage::History], None);
+    let Stop::Failed(why) = &stop else {
+        panic!("{stop:?}");
+    };
+    assert!(
+        why.contains("another night run works in") && why.contains(dir.to_str().unwrap()),
+        "{why}"
+    );
+    assert!(totals.line(&stop, 0.0).contains(why.as_str()));
+    assert_eq!((rig.turns(), path), (0, None));
+    assert_eq!(rig.garden.requests().len(), 0);
+
+    drop(held);
+    assert!(dir.join(night::state::LOCK).is_file());
+    let (stop, totals, _) = rig.run(&settings, &[Stage::Forget, Stage::History], None);
+    assert_eq!((stop, totals.sessions), (Stop::Done, 3));
+}
+
 #[test]
 fn three_sessions_become_candidates_and_summaries_and_a_rerun_sends_nothing() {
     let rig = Rig::new(
@@ -2537,6 +2566,35 @@ fn a_backlog_over_both_budgets_sends_no_extraction_call_and_defers_the_rest() {
         line.contains("; 1 facts deferred to the next night"),
         "{line}"
     );
+}
+
+/// A failed judge call on the backlog ends the run as failed and sends no extraction call; the
+/// owner's forget was cleared before it, and stage d still tried its queue.
+#[test]
+fn a_failed_call_on_the_backlog_holds_back_no_forget() {
+    let quota = fake_gateway::error_event(fake_gateway::gateway_error(
+        paseka_engine::wire::c4g::ErrorClass::QuotaExhausted,
+    ));
+    let refused = || Answer::Events(vec![route(), quota.clone()]);
+    let rig = Rig::new(vec![refused(), refused()], conversations(2, 1));
+    leave_hinted(&rig, 1);
+    seed(&rig.state, "Ada likes tea.", "c8:1");
+    rig.state.lock().unwrap().queue = vec![(1, "f-1".to_owned(), false)];
+    let settings = backlog_settings(&rig, 1.0, 0.15);
+    let stages = [Stage::Forget, Stage::Seedbed, Stage::History, Stage::Judge];
+    let (stop, totals, _) = rig.run(&settings, &stages, None);
+    assert!(
+        matches!(&stop, Stop::Failed(e) if e.contains("quota")),
+        "{stop:?}"
+    );
+    assert_eq!(totals.cleared, 1);
+    let state = rig.state.lock().unwrap();
+    assert_eq!(state.closed, ["f-1"]);
+    assert!(state.queue[0].2, "the row is taken");
+    assert_eq!(state.hinted.len(), 1);
+    assert_eq!((totals.sessions, totals.taken), (0, 0));
+    let judges: Vec<bool> = turns_after(&rig, 0).iter().map(|t| t.0).collect();
+    assert_eq!(judges, [true; 2], "no extraction call");
 }
 
 /// The reserve of new facts is taken from what the backlog left of the judge's budget: only the
