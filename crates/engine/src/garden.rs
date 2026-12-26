@@ -1,5 +1,6 @@
 //! Client of the garden's C7 `forget`, `propose`, `search`, `reconcile_review`, `merge_review`,
-//! `card_question`, `card_answer` and `people_named`: HTTP/1.1 with JSON bodies over its Unix socket, one request per connection,
+//! `card_question`, `card_answer`, `who_question`, `who_answer`, `who_undo` and `people_named`:
+//! HTTP/1.1 with JSON bodies over its Unix socket, one request per connection,
 //! every connect, read and write within 5 s; the `search` of an owner turn's recall (ADR-0156)
 //! ends within the deadline `garden.pointers_deadline_ms`, by default
 //! [`DEFAULT_POINTERS_DEADLINE`] (ADR-0047 section 3b, ADR-0107). A `propose` that times out is
@@ -16,7 +17,8 @@ use paseka_contracts::generated::c7::{
     CardAnswerRequest, CardAnswerResponse, CardQuestionResponse, Error as GardenError,
     ForgetRequest, ForgetResponse, MergeReviewRequest, MergeReviewResponse, PeopleNamedRequest,
     PeopleNamedResponse, ProposeRequest, ProposeResponse, ReconcileReviewRequest,
-    ReconcileReviewResponse, SearchRequest, SearchResponse,
+    ReconcileReviewResponse, SearchRequest, SearchResponse, WhoAnswerRequest, WhoAnswerResponse,
+    WhoQuestionResponse, WhoUndoRequest, WhoUndoResponse,
 };
 
 use crate::config::{self, Config};
@@ -221,6 +223,37 @@ impl Client {
             .map_err(|e| Error::Unreachable(gateway::Error::Io(e.into())))?;
         let answer = self.call("POST /v1/card_answer", &body)?;
         serde_json::from_slice(&answer).map_err(|_| malformed("not a CardAnswerResponse"))
+    }
+
+    /// C7 `who_question`: the question of who a person is to ask the owner next.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn who_question(&self) -> Result<WhoQuestionResponse, Error> {
+        let answer = self.call("POST /v1/who_question", b"{}")?;
+        serde_json::from_slice(&answer).map_err(|_| malformed("not a WhoQuestionResponse"))
+    }
+
+    /// C7 `who_answer`: the owner's answer to a question of who a person is.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn who_answer(&self, request: &WhoAnswerRequest) -> Result<WhoAnswerResponse, Error> {
+        let body = serde_json::to_vec(request)
+            .map_err(|e| Error::Unreachable(gateway::Error::Io(e.into())))?;
+        let answer = self.call("POST /v1/who_answer", &body)?;
+        serde_json::from_slice(&answer).map_err(|_| malformed("not a WhoAnswerResponse"))
+    }
+
+    /// C7 `who_undo`: takes back one answer of [`Client::who_answer`].
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn who_undo(&self, request: &WhoUndoRequest) -> Result<WhoUndoResponse, Error> {
+        let body = serde_json::to_vec(request)
+            .map_err(|e| Error::Unreachable(gateway::Error::Io(e.into())))?;
+        let answer = self.call("POST /v1/who_undo", &body)?;
+        serde_json::from_slice(&answer).map_err(|_| malformed("not a WhoUndoResponse"))
     }
 
     /// C7 `people_named`, one answer for each name in its place.
