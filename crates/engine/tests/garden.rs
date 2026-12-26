@@ -841,7 +841,10 @@ fn garden_review_refuses_change_filters_with_list_merges() {
         "garden_review",
         json!({"list": "facts"}),
     );
-    assert_eq!(error(&refused), "list must be changes, merges or questions");
+    assert_eq!(
+        error(&refused),
+        "list must be changes, merges, questions or people"
+    );
     assert_eq!(bodies(&fake), Vec::<Value>::new());
 }
 
@@ -873,11 +876,8 @@ fn garden_review_gives_the_one_question_to_ask_next() {
     assert_eq!(bodies(&fake), [json!({})]);
 }
 
-/// `garden_answer` hands the owner's words over as C7 `card_answer`, moves a fact only to a person
-/// the garden knows for sure or to a new one, and works in the owner's own turns alone.
-#[test]
-fn garden_answer_records_what_the_owner_said() {
-    let fake = garden_answering("POST /v1/card_answer", 200, &json!({"question_id": 7}));
+/// Answers C7 `people_named`: one Bob Kern, several Bobs and nobody else.
+fn name_people(fake: &FakeGateway) {
     fake.respond(
         "POST /v1/people_named",
         Box::new(|request| {
@@ -891,6 +891,14 @@ fn garden_answer_records_what_the_owner_said() {
             json_bytes(200, json!({"answers": [answer]}).to_string().as_bytes())
         }),
     );
+}
+
+/// `garden_answer` hands the owner's words over as C7 `card_answer`, moves a fact only to a person
+/// the garden knows for sure or to a new one, and works in the owner's own turns alone.
+#[test]
+fn garden_answer_records_what_the_owner_said() {
+    let fake = garden_answering("POST /v1/card_answer", 200, &json!({"question_id": 7}));
+    name_people(&fake);
     let say = |origin, input| call(&fake, origin, "garden_answer", input);
     let owner = Origin::TopLevelOwner;
     ok(&say(owner, json!({"question": 7, "answer": "second"})));
@@ -935,4 +943,257 @@ fn garden_answer_records_what_the_owner_said() {
             json!({"question_id": 7, "answer": "move", "into": {"name": "Rob Roe"}}),
         ]
     );
+}
+
+/// `garden_review` with `list: people` reads C7 `who_question` and shows a pair with the judge's
+/// reason and what the garden knows of both, and leaves out what it does not know.
+#[test]
+fn garden_review_asks_whether_two_people_are_one() {
+    let body = json!({"open": 2, "question": {"kind": "pair", "reason": "one first name",
+        "people": [
+            {"entity": "p-ann", "name": "Ann", "aliases": ["Annie"], "facts": 12,
+                "first_said_at": 1_700_000_000, "last_said_at": 1_700_000_060,
+                "channel": "telegram",
+                "known": [{"fact_id": "f1", "fact": "Ann is a sister of Bob.",
+                    "said_at": 1_700_000_000}]},
+            {"entity": "p-roe", "name": "Ann Roe", "aliases": [], "facts": 0, "known": []}]}});
+    let fake = garden_answering("POST /v1/who_question", 200, &body);
+    let ask = |input| call(&fake, Origin::TopLevelOwner, "garden_review", input);
+    assert_eq!(
+        ok(&ask(json!({"list": "people"}))),
+        json!({"success": true, "open": 2, "next": {"kind": "pair", "why": "one first name",
+            "people": [
+                {"id": "p-ann", "name": "Ann", "aliases": ["Annie"], "facts": 12,
+                    "first_said": "2023-11-14T22:13:20Z", "last_said": "2023-11-14T22:14:20Z",
+                    "channel": "telegram",
+                    "known": [{"fact": "Ann is a sister of Bob.",
+                        "said": "2023-11-14T22:13:20Z"}]},
+                {"id": "p-roe", "name": "Ann Roe", "aliases": [], "facts": 0, "known": []}]}})
+    );
+    for filter in ["entity", "relation", "open", "limit", "before"] {
+        let mut input = json!({"list": "people"});
+        input[filter] = json!(1);
+        let refused = ask(input);
+        assert!(error(&refused).contains("no filter"), "{refused:?}");
+    }
+    assert_eq!(bodies(&fake), [json!({})]);
+}
+
+/// An unnamed person is asked about alone and without a reason, and an empty queue has no next
+/// question.
+#[test]
+fn garden_review_asks_who_an_unnamed_person_is_until_the_queue_is_empty() {
+    let body = json!({"open": 1, "question": {"kind": "unnamed", "people": [
+        {"entity": "p-fox", "name": "fox_77", "aliases": [], "facts": 6, "known": []}]}});
+    let fake = garden_answering("POST /v1/who_question", 200, &body);
+    let ask = |fake: &FakeGateway| {
+        let input = json!({"list": "people"});
+        ok(&call(fake, Origin::TopLevelOwner, "garden_review", input))
+    };
+    assert_eq!(
+        ask(&fake),
+        json!({"success": true, "open": 1, "next": {"kind": "unnamed", "people": [
+            {"id": "p-fox", "name": "fox_77", "aliases": [], "facts": 6, "known": []}]}})
+    );
+    let empty = garden_answering("POST /v1/who_question", 200, &json!({"open": 0}));
+    assert_eq!(ask(&empty), json!({"success": true, "open": 0}));
+}
+
+/// Every answer about people goes out as C7 `who_answer`, an existing person by an id or by a
+/// name the garden knows for sure, and the result tells the number, the entity and the merge.
+#[test]
+fn garden_answer_hands_over_who_a_person_is() {
+    let fake = FakeGateway::start(vec![]);
+    fake.respond(
+        "POST /v1/who_answer",
+        Box::new(|request| {
+            let sent: Value = serde_json::from_slice(&request.body).unwrap();
+            let body = match sent["answer"].as_str().unwrap() {
+                "same" => json!({"answer_id": 3, "entity": "p-ann", "merge_id": 8}),
+                "person" => json!({"answer_id": 4, "entity": "p-kern", "merge_id": 9}),
+                "name" => json!({"answer_id": 5, "entity": "p-fox"}),
+                _ => json!({"answer_id": 6}),
+            };
+            json_bytes(200, body.to_string().as_bytes())
+        }),
+    );
+    name_people(&fake);
+    let say = |input| ok(&call(&fake, Origin::TopLevelOwner, "garden_answer", input));
+    let pair = json!(["p-ann", "p-roe"]);
+    let merged = json!({"success": true, "answer": 4, "entity": "p-kern", "merge": 9});
+    assert_eq!(
+        say(json!({"people": pair, "answer": "same"})),
+        json!({"success": true, "answer": 3, "entity": "p-ann", "merge": 8})
+    );
+    assert_eq!(
+        say(json!({"people": pair, "answer": "different"})),
+        json!({"success": true, "answer": 6})
+    );
+    assert_eq!(
+        say(json!({"people": ["p-fox"], "answer": "person", "person": "Bob Kern"})),
+        merged
+    );
+    assert_eq!(
+        say(json!({"people": ["p-fox"], "answer": "person", "person_ref": "p-kern"})),
+        merged
+    );
+    assert_eq!(
+        say(json!({"people": ["p-fox"], "answer": "name", "name": " Rob Roe "})),
+        json!({"success": true, "answer": 5, "entity": "p-fox"})
+    );
+    say(json!({"people": ["p-fox"], "answer": "unknown"}));
+    let sent: Vec<Value> = bodies(&fake)
+        .into_iter()
+        .filter(|b| b.get("answer").is_some())
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            json!({"people": pair, "answer": "same"}),
+            json!({"people": pair, "answer": "different"}),
+            json!({"people": ["p-fox"], "answer": "person", "person": "p-kern"}),
+            json!({"people": ["p-fox"], "answer": "person", "person": "p-kern"}),
+            json!({"people": ["p-fox"], "answer": "name", "name": "Rob Roe"}),
+            json!({"people": ["p-fox"], "answer": "unknown"}),
+        ]
+    );
+}
+
+/// A name several people or nobody bears answers nothing, and the garden's refusal of a borne
+/// name reaches the model with the id of the person who bears it.
+#[test]
+fn garden_answer_never_guesses_or_makes_an_existing_person() {
+    let fake = garden_answering(
+        "POST /v1/who_answer",
+        400,
+        &json!({"code": "invalid_request",
+            "message": "Ann Roe is a person of the garden, Ann Roe (entity p-roe)"}),
+    );
+    name_people(&fake);
+    let say = |input| error(&call(&fake, Origin::TopLevelOwner, "garden_answer", input));
+    for (name, why) in [("Bob", "several people"), ("Rob Roe", "knows nobody")] {
+        let refused = say(json!({"people": ["p-fox"], "answer": "person", "person": name}));
+        assert!(refused.contains(why), "{refused}");
+    }
+    assert_eq!(
+        bodies(&fake),
+        [json!({"names": ["Bob"]}), json!({"names": ["Rob Roe"]})]
+    );
+    assert_eq!(
+        say(json!({"people": ["p-fox"], "answer": "name", "name": "Ann Roe"})),
+        "the answer was not recorded: the garden refused the call: 400 invalid_request: \
+         Ann Roe is a person of the garden, Ann Roe (entity p-roe)"
+    );
+}
+
+/// `undo` takes an answer back by C7 `who_undo`; a garden that confirms nothing leaves open
+/// whether it was recorded.
+#[test]
+fn garden_answer_takes_an_answer_back() {
+    let body = json!({"answer_id": 4, "people": ["p-fox"]});
+    let fake = garden_answering("POST /v1/who_undo", 200, &body);
+    let undo = |fake: &FakeGateway| {
+        let input = json!({"undo": 4});
+        call(fake, Origin::TopLevelOwner, "garden_answer", input)
+    };
+    assert_eq!(
+        ok(&undo(&fake)),
+        json!({"success": true, "undone": 4, "people": ["p-fox"]})
+    );
+    assert_eq!(bodies(&fake), [json!({"answer_id": 4})]);
+    let broken = garden_answering("POST /v1/who_undo", 200, &json!({}));
+    let unsure = error(&undo(&broken));
+    assert!(unsure.contains("not known whether"), "{unsure}");
+}
+
+/// Every input is refused in the owner's turn with an error that holds its words, and the garden
+/// is not called.
+fn refused_before_any_call<const N: usize>(cases: [(Value, &str); N]) {
+    let fake = FakeGateway::start(vec![]);
+    for (input, why) in cases {
+        let refused = error(&call(&fake, Origin::TopLevelOwner, "garden_answer", input));
+        assert!(refused.contains(why), "{why}: {refused}");
+    }
+    assert_eq!(bodies(&fake), [] as [Value; 0]);
+}
+
+/// `question`, `people` and `undo` go one at a time, each with its own arguments alone.
+#[test]
+fn garden_answer_refuses_a_mix_of_forms() {
+    let one = json!(["p-fox"]);
+    refused_before_any_call([
+        (json!({"answer": "same"}), "exactly one of"),
+        (
+            json!({"question": 7, "people": one, "answer": "same"}),
+            "exactly one of",
+        ),
+        (
+            json!({"people": one, "undo": 4, "answer": "same"}),
+            "exactly one of",
+        ),
+        (json!({"question": 7, "undo": 4}), "exactly one of"),
+        (json!({"question": 7, "answer": "same"}), "with question"),
+        (
+            json!({"question": 7, "answer": "both", "name": "Rob Roe"}),
+            "go with people",
+        ),
+        (
+            json!({"question": 7, "answer": "move", "person_ref": "p-kern"}),
+            "go with people",
+        ),
+        (json!({"people": one, "answer": "first"}), "with people"),
+        (json!({"undo": 4, "answer": "same"}), "undo goes alone"),
+        (json!({"undo": 4, "name": "Bob"}), "undo goes alone"),
+        (json!({"undo": 0}), "the number"),
+    ]);
+}
+
+/// An answer about people needs their ids and exactly what the answer takes.
+#[test]
+fn garden_answer_refuses_an_answer_about_people_that_does_not_fit() {
+    let one = json!(["p-fox"]);
+    let both = json!({"people": one, "answer": "person", "person": "Bob Kern",
+        "person_ref": "p-kern"});
+    refused_before_any_call([
+        (json!({"people": one}), "`answer`"),
+        (json!({"people": [], "answer": "same"}), "one or two ids"),
+        (
+            json!({"people": ["a", "b", "c"], "answer": "same"}),
+            "one or two ids",
+        ),
+        (json!({"people": [7], "answer": "same"}), "one or two ids"),
+        (json!({"people": one, "answer": "person"}), "person_ref"),
+        (both, "either by person"),
+        (
+            json!({"people": one, "answer": "person", "person": "Bob", "name": "Bob"}),
+            "no name",
+        ),
+        (json!({"people": one, "answer": "name"}), "needs name"),
+        (
+            json!({"people": one, "answer": "name", "name": "Bob", "person": "Bob"}),
+            "no person",
+        ),
+        (
+            json!({"people": one, "answer": "same", "person": "Bob"}),
+            "go with the answer person",
+        ),
+        (
+            json!({"people": one, "answer": "unknown", "name": "Bob"}),
+            "with the answer name",
+        ),
+    ]);
+}
+
+/// A turn that is not the owner's neither answers about people nor undoes an answer.
+#[test]
+fn garden_answer_about_people_works_in_the_owners_turns_only() {
+    let fake = FakeGateway::start(vec![]);
+    for input in [
+        json!({"people": ["p-fox"], "answer": "unknown"}),
+        json!({"undo": 4}),
+    ] {
+        let refused = error(&call(&fake, Origin::Other, "garden_answer", input));
+        assert!(refused.contains("only the owner's own turn"), "{refused}");
+    }
+    assert_eq!(bodies(&fake), [] as [Value; 0]);
 }
