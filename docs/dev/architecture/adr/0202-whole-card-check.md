@@ -65,7 +65,12 @@ check that looks at the fields of a card and sees that they contradict each othe
    owner's own turns only.
 
    Who a person is is asked by methods of its own (C7 0.34.0, `who_question`, `who_answer` and
-   `who_undo`, additive; no caller uses them yet), one question at a time and never pushed.
+   `who_undo`, additive), one question at a time, on the owner's wish and never pushed. The engine
+   shows the next one by `garden_review` with `list` `people`, a queue apart from `questions`.
+   `garden_answer` hands over the answer by the ids of the question's `people` and takes one back by
+   `undo`, in the owner's own turns only. An existing person is given by an id the garden gave or by
+   a name it knows for sure (`people_named`); an unknown or ambiguous name is refused, and
+   nobody new is made of it.
    - *What is asked.* Two kinds: a `pair` of live people whose newest verdict of the merge judge is
      `unsure`, or `same` without a merge, with no split between them; and an `unnamed` live person,
      none of whose names and aliases has a word of the garden's list of given names or two words of

@@ -27,8 +27,9 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   `garden_search` and `garden_propose`, registered only when the socket is set, with
   `garden_review` (C7 `reconcile_review`, what the night's judge changed on its own, and with
   `list: merges` C7 `merge_review`, the entities the garden merged; it never reports them
-  unasked; with `list: questions` C7 `card_question`) and `garden_answer` (C7 `card_answer`, the
-  owner's own turns only). `tests/garden.rs` runs them on the fake and once on a real `paseka-garden serve`.
+  unasked; with `list: questions` C7 `card_question`, with `list: people` C7 `who_question`) and
+  `garden_answer` (by `question` C7 `card_answer`, by `people` C7 `who_answer`, by `undo` C7
+  `who_undo`; the owner's own turns only). `tests/garden.rs` runs them on the fake and once on a real `paseka-garden serve`.
 - The one test of a real gateway is `tests/qb_contract.rs`: qb's binary at the pin, on fake vendors,
   ignored in the ordinary run and run by the CI job `qb-contract` (ADR-0038 section 6).
 - MCP servers are reached only on loopback over the `gateway.rs` reader (ADR-0015, ADR-0026);
