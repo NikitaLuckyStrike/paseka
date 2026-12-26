@@ -79,6 +79,7 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   only by `edge::Names::equal`, the levels of `Edge::name` without a guess, among live people: the
   owner gets no precedence, and neither an entity's id nor a name one edit apart names anyone. An id
   is answered through `Store::survivor`; an unknown one or one of no person never fails the call.
+  A named person's `has_account` is `identifiers::has_account`.
 - `person` answers C7 `person` and `person_facts` (ADR-0199). The value of an attribute is chosen
   at the read and nothing is written. `edge::stated_at` is the one time a value was last said: the
   sources of the fact and `edge_proposal.said_at` of its duplicates, over the versions it carries
@@ -185,7 +186,11 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   was written on, so every reader looks through `merged_into` and a merge touches none.
   `Edge::name` asks for the holder of a Telegram id after the owner's names and before the id and
   the name; a name does not find a person who holds other Telegram ids only. `identifiers::learn`
-  runs in the unit of work that settles a candidate as accepted or duplicate. `identifiers::Ties` reads
+  runs in the unit of work that settles a candidate as accepted or duplicate. `identifiers::tell`
+  (C7 `person_identifier`) writes the Telegram id of a known person without one, only when a current
+  fact of theirs surely came from the source given (`identifiers::came_from`, the rule of sources that
+  a split follows). `identifiers::number` reads a phone from a text whole or not at all: digits or a
+  mask after an unknown sign drop it. `identifiers::Ties` reads
   which live people have a phone or an email in common, from the stored ones and from the texts of
   current facts whose attribute names one (`identifiers::read`), and `Ties::apart` is the one rule that
   two people with a Telegram id each and none in common are two: for `merge::candidates`,

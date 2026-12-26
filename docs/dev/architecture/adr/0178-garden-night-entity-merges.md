@@ -252,10 +252,11 @@ that `Store::unmerge` reverses, and `merge_verdicts` keeps every verdict on a pa
     - Not built: a judge that proposes splits.
 11. **Identifiers of people.** The night sends the `telegram_user` of the person a private chat is
     with (ADR-0186 section 10). Nothing sends a phone or an email.
-    - `person_identifiers` (schema 28) holds what proposals told of a person: a `telegram_user`, a
-      `phone` or an `email`, its value, the `source_ref` it was learned from and when. A value has
-      one form, made in one place (`identifiers::normalised`): a Telegram id its digits, a phone `+`
-      and 7 to 15 digits, an email lower case. A value that does not fit its type is refused.
+    - `person_identifiers` (schema 28) holds what proposals and `person_identifier` told of a person:
+      a `telegram_user`, a `phone` or an `email`, its value, the `source_ref` it was learned from and
+      when. A value has one form, made in one place (`identifiers::normalised`): a Telegram id its
+      digits, a phone `+` and 7 to 15 digits, an email lower case. A value that does not fit its type
+      is refused.
     - C7 `ProposeRequest.identifiers` lists up to 20 of the person the fact is about. A list on a
       candidate that names no person, or about the owner, or with a refused value makes `propose`,
       `seedbed_done` or a `resolve` with it as the replacement `invalid_request` before anything is
@@ -268,12 +269,25 @@ that `Store::unmerge` reverses, and `merge_verdicts` keeps every verdict on a pa
       hold several Telegram ids; one id has one live holder, so an id another person holds is not
       written on the person the owner picked. A phone or an email finds nobody: a family or an office
       shares it.
+    - C7 `person_identifier` writes the `telegram_user` of a person the garden knows already, for a
+      caller that knows whom a chat is with. `people_named` tells by `has_account` who holds one,
+      themselves or through a merge. The caller gives the entity and the `source_ref` of a fact from
+      that chat, and the identifier is written with that source in one unit of work when the person
+      holds no Telegram id, no other live person holds this one and a current fact of the person came
+      from the source. Otherwise nothing changes and the answer names the first of these that failed:
+      `has_account` (a repeated call too), `other_holder` or `no_fact`. A source that an undone merge
+      of the judge left on a fact is no evidence. An id merged away stands for its survivor. The
+      owner, an entity that is no person, another type and a value that does not fit are
+      `invalid_request`, an unknown entity `not_found`.
     - Two live people with a phone or an email in common are a candidate pair of section 1, whatever
       their names, with the signal `shared_identifier` beside its others (`identifiers::Ties`). A
       person's phones and emails are the stored ones and those in the texts of their current facts
       whose attribute names a phone or an email. They are compared in their one form, so a number
-      without `+` and its country code is not compared. A pair already judged is not judged again
-      because of one in common.
+      without `+` and its country code is not compared. A number in a text is read whole or not at
+      all: a dash of any kind between its groups is a separator, and nothing is read when digits or a
+      mask (`xx`, `**`) go on after a character that is no separator, or after a dash with spaces
+      around it. The end of a sentence, a parenthesis and a comma end the number. A pair already
+      judged is not judged again because of one in common.
     - Two people who each hold a Telegram id are kept apart: neither a new candidate nor a refused
       pair unless they have a phone or an email in common. When they bear one whole name of two words
       or more, equal or equal in transliteration, `who_question` asks the owner about them as a
@@ -323,3 +337,6 @@ that `Store::unmerge` reverses, and `merge_verdicts` keeps every verdict on a pa
 - C7 0.35.0 gains the signal `shared_identifier` and a wider `pair` of `who_question`, an additive
   change. The schema stays as it is. A person filed under two unlike names is found by a phone or an
   email, and namesakes with an account each cost no call of the judge: the owner settles them.
+- C7 0.36.0 gains `person_identifier` and `has_account` of a person `people_named` answers, an
+  additive change. The schema stays as it is. A garden filled before identifiers were sent can learn
+  the account of a person it knows, and the garden never guesses whose it is.

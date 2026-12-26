@@ -176,3 +176,48 @@ fn a_namesake_without_an_account_is_offered_until_a_merge_brings_one() {
     merge(&mut g, &skiff, "p-nora", T0 + DAY);
     assert_eq!(offered(&g, NOW), [] as [Offer; 0]);
 }
+
+/// Whether a fact that tells the phone of one person as `text` makes a pair with another person
+/// whose phone is `number`.
+fn reads(text: &str, number: &str) -> bool {
+    let people = [("p-olga", "Olga Dune"), ("p-rowan", "Rowan Quill")];
+    let facts = [
+        told("p-olga", "phone", text),
+        told("p-rowan", "phone", &format!("Answers at {number}.")),
+    ];
+    !offered(&lexical_garden(&people, &facts), NOW).is_empty()
+}
+
+#[test]
+fn a_whole_number_is_read_through_any_dash_and_up_to_the_end_of_its_statement() {
+    for text in [
+        "Answers at +1 555 010\u{2013}0200.",
+        "Answers at +1\u{2011}555\u{2011}010\u{2011}0200.",
+        "Answers at +1 (555) 010\u{2212}0200",
+        "Answers at +1 555 010 0200. 2019 was the first year there.",
+        "Answers at +1 555 010 0200 (2019).",
+        "Answers at +1 555 010 0200, 2 rings.",
+        "Is it +1 555 010 0200? 2019 was the first year there.",
+        "Answers at +1 555 010 0200 \u{2013} call after noon.",
+        "Answers at +1 555 010 0200 Xavier told.",
+        "Answers at +1 555 010 0200 +1 555 010 0300.",
+    ] {
+        assert!(reads(text, "+15550100200"), "{text}");
+    }
+}
+
+#[test]
+fn a_number_that_goes_on_in_a_mask_or_past_an_unknown_sign_is_not_read_cut() {
+    for (text, cut) in [
+        ("Answers at +1 555 010 02xx.", "+155501002"),
+        ("Answers at +1 555 010 \u{445}\u{445} 00.", "+1555010"),
+        ("Answers at +1 555 010-**-**.", "+1555010"),
+        ("Answers at +1 555 010/0200.", "+1555010"),
+        ("Answers at +1 555 010 / 0200.", "+1555010"),
+        ("Answers at +1 555 010'02'00.", "+1555010"),
+        ("Answers at +1 555 010 \u{2013} 0200.", "+1555010"),
+        ("Answers at +1 555 010 - xx.", "+1555010"),
+    ] {
+        assert!(!reads(text, cut), "{text}");
+    }
+}

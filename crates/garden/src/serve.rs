@@ -737,7 +737,7 @@ enum MergeMethod {
     SplitUndo,
 }
 
-/// A C7 method of the people of the garden (ADR-0178 section 10, ADR-0199).
+/// A C7 method of the people of the garden (ADR-0178 sections 10 and 11, ADR-0199).
 #[derive(Clone, Copy, Debug)]
 enum PeopleMethod {
     Page,
@@ -746,6 +746,7 @@ enum PeopleMethod {
     Card,
     Facts,
     Important,
+    Identifier,
 }
 
 /// A C7 method of the summaries of people (ADR-0199).
@@ -797,6 +798,7 @@ impl Method {
             "person" => Self::People(PeopleMethod::Card),
             "person_facts" => Self::People(PeopleMethod::Facts),
             "person_important" => Self::People(PeopleMethod::Important),
+            "person_identifier" => Self::People(PeopleMethod::Identifier),
             "seedbed_take" => Self::SeedbedTake,
             "seedbed_done" => Self::SeedbedDone,
             "forget" => Self::Forget,
@@ -1385,6 +1387,13 @@ fn people(
             let req: c7::PersonImportantRequest = serde_json::from_slice(body).map_err(invalid)?;
             let answer = g
                 .garden_person_important(&req, now)
+                .map_err(|e| failure(&e))?;
+            serde_json::to_vec(&answer)
+        }
+        PeopleMethod::Identifier => {
+            let req: c7::PersonIdentifierRequest = serde_json::from_slice(body).map_err(invalid)?;
+            let answer = g
+                .garden_person_identifier(&req, now)
                 .map_err(|e| failure(&e))?;
             serde_json::to_vec(&answer)
         }
