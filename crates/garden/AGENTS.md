@@ -105,7 +105,8 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   list lacks is no name) and the standing answers. The merge of an answer has the origin
   `decisions::ANSWERED` and `Store::unmerge_answered` reverses it without a verdict. A name changes
   through `who::rename` alone, so a merge is found again by the names of `merge_journal`, not by those
-  of the entities now. `who::identifies` keeps phones, emails and account numbers out of a question.
+  of the entities now. `who::rank` puts first the facts with a word of `telling_words.txt`, Russian ones by
+  `morph::stem`. `who::identifies` keeps phones, emails and account numbers out of a question.
 - `Store::merge_entities` never merges the owner's entity (`store::OWNER`) away: asked as
   `from`, the other entity merges into it, and the night's survivor choice keeps it too.
 - `Store::merge_across_kinds` is the one way to merge two entities of two kinds, used by

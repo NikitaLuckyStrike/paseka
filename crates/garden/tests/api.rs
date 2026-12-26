@@ -15,8 +15,8 @@ use paseka_garden::search::{Hit, PointerGate, SearchError};
 use paseka_garden::store::{MergeOrigin, Store};
 use paseka_garden::wire::c7;
 use support::{
-    ADMIN_FACT, ADMIN_SECTION, admin_section, cand, fact_ids, lift_admin_fact, open_gate, pointed,
-    searched, settle,
+    ADMIN_FACT, ADMIN_SECTION, admin_section, cand, fact, fact_ids, lexical_garden,
+    lift_admin_fact, open_gate, pointed, searched, settle,
 };
 
 fn garden(config: ApiConfig) -> Garden {
@@ -1308,4 +1308,27 @@ fn pointers_never_point_to_a_passage() {
     );
     lift_admin_fact(&mut g, &r, &section, 200);
     assert!(!pointed(&g, 300).contains(&r));
+}
+
+#[test]
+fn an_older_tie_job_and_place_in_russian_are_told_of_a_person_before_newer_notes() {
+    let texts = [
+        "Она сестра Нины.",
+        "Работала в пекарне.",
+        "Переехала в Заречье.",
+        "Любит ржаной хлеб.",
+        "Пьёт зелёный чай.",
+        "Вяжет рыбацкие сети.",
+    ];
+    let facts: Vec<_> = (1_i64..)
+        .zip(texts)
+        .map(|(day, text)| fact(&format!("f-{day}"), "p-boat", text, day * 100, day * 100))
+        .collect();
+    let g = lexical_garden(&[("p-boat", "Boat")], &facts);
+    let question = g.garden_who_question(10_000).unwrap().question.unwrap();
+    let known = question.people[0].known.iter();
+    assert_eq!(
+        known.map(|f| f.fact.as_str()).collect::<Vec<_>>(),
+        [texts[2], texts[1], texts[0]]
+    );
 }

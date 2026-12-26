@@ -76,8 +76,10 @@ check that looks at the fields of a card and sees that they contradict each othe
      only. The questions are derived at every read, no row keeps one.
    - *What is told* of each person: id, name, aliases, the number of current facts, when a source
      first and last said one of them, the channel most of their sources name, and up to three facts,
-     those that tell a tie, work or a place first; of a pair also the judge's reason. A name, an
-     alias, a fact or a reason that holds a phone, an email or an account number is not told.
+     those that tell a tie, work or a place first; of a pair also the judge's reason. The attribute
+     and the words of a fact tell it, by a short English and Russian list (`telling_words.txt`), the
+     Russian ones by stem; a fact whose words are not on it ranks behind. A name, an alias, a fact or
+     a reason that holds a phone, an email or an account number is not told.
    - *Answers*, each one unit of work and a row of `who_answers` (schema 29). `same` merges the pair
      as the night does, retracting what clashes; `person` merges the unnamed one into the person
      given; `name` gives them a name, the old one stays an alias, and is refused when another live

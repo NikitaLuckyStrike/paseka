@@ -5,6 +5,7 @@
 //! decision journal.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
 
 use paseka_lasting::residence;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -17,9 +18,11 @@ use crate::edge::{EdgeConfig, Names, stated_between};
 use crate::judge::{self, Refused};
 use crate::merge::{is_given_name, merge_settled, survivor_last};
 use crate::model::{Entity, EntityId, EntityKind, FactId, UnixTime};
+use crate::morph;
 use crate::people::live_person;
 use crate::person::{self, NEWEST};
 use crate::store::{self, HOLDS, JUDGED, MergeOrigin, Sameness, Store, StoreError, norm};
+use crate::translit;
 use crate::wire::c7;
 
 /// The least current facts of the bigger card of a question.
@@ -37,75 +40,9 @@ const SPACED_NUMBER: usize = 10;
 /// Stands for a name that holds an identifier.
 const UNTOLD: &str = "\u{2026}";
 
-/// Words by which a fact or its attribute tells a tie, work or a place.
-const TELLING: &[&str] = &[
-    "aunt",
-    "boss",
-    "boyfriend",
-    "brother",
-    "child",
-    "classmate",
-    "client",
-    "colleague",
-    "company",
-    "cousin",
-    "coworker",
-    "customer",
-    "daughter",
-    "director",
-    "doctor",
-    "employee",
-    "employer",
-    "engineer",
-    "family",
-    "father",
-    "friend",
-    "friends",
-    "girlfriend",
-    "grandfather",
-    "grandmother",
-    "husband",
-    "job",
-    "landlord",
-    "lawyer",
-    "lived",
-    "lives",
-    "living",
-    "manager",
-    "married",
-    "mother",
-    "moved",
-    "neighbor",
-    "neighbour",
-    "nephew",
-    "niece",
-    "occupation",
-    "owner",
-    "parent",
-    "partner",
-    "position",
-    "profession",
-    "relation",
-    "relationship",
-    "relative",
-    "role",
-    "roommate",
-    "sibling",
-    "sister",
-    "son",
-    "spouse",
-    "student",
-    "studied",
-    "studies",
-    "teacher",
-    "tenant",
-    "uncle",
-    "wife",
-    "work",
-    "worked",
-    "workplace",
-    "works",
-];
+/// Words by which a fact or its attribute tells a tie, work or a place, in this order, each group in
+/// English, then in Russian. A Russian word stands for every word of its stem.
+const TELLING: &str = include_str!("telling_words.txt");
 
 /// An answer of the owner to a question about one person or a pair.
 #[derive(Clone, Copy)]
@@ -357,8 +294,8 @@ fn person(
 /// when its text does, else 2.
 fn rank(attribute: &str, text: &str) -> usize {
     let telling = |said: &str| {
-        said.split(|c: char| !c.is_alphanumeric())
-            .any(|word| TELLING.iter().any(|known| word.eq_ignore_ascii_case(known)))
+        let mut tokens = translit::tokens(said).into_iter();
+        tokens.any(|token| telling_keys().contains(&telling_key(token)))
     };
     if residence(attribute) || telling(attribute) {
         0
@@ -366,6 +303,24 @@ fn rank(attribute: &str, text: &str) -> usize {
         1
     } else {
         2
+    }
+}
+
+/// The words of [`TELLING`] as [`telling_key`] compares them.
+fn telling_keys() -> &'static HashSet<String> {
+    static KEYS: OnceLock<HashSet<String>> = OnceLock::new();
+    KEYS.get_or_init(|| {
+        let tokens = translit::tokens(TELLING).into_iter();
+        tokens.map(telling_key).collect()
+    })
+}
+
+/// A Russian token as its stem, another one as it is.
+fn telling_key(token: String) -> String {
+    if morph::is_russian(&token) {
+        morph::stem(&token)
+    } else {
+        token
     }
 }
 
