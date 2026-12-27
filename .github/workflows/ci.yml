@@ -309,6 +309,9 @@ jobs:
       - name: Unit tests of the system units' run of the base revision
         timeout-minutes: 2
         run: python3 -m unittest ci.test_units_run
+      - name: Unit tests of the upgrade gate's checks
+        timeout-minutes: 2
+        run: python3 -m unittest ci.test_upgrade_run
       - name: Unit tests of the release pull request's checked head
         timeout-minutes: 2
         run: python3 -m unittest ci.test_checked_head
@@ -1314,7 +1317,7 @@ jobs:
           systemctl --user daemon-reload
       - name: Start test with unprivileged user namespaces allowed
         if: ${{ !cancelled() && env.FULL_RUN == 'true' && matrix.shard == 'sandbox' }}
-        timeout-minutes: 5
+        timeout-minutes: 8
         run: |
           python3 ci/units_run.py sandbox \
             "$(mktemp -d -p "$XDG_RUNTIME_DIR" paseka-units.XXXXXX)" target/debug

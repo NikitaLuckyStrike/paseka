@@ -73,8 +73,8 @@ named and `LANG` gives the default), rewrites only the
 keys of the answers, adds the template's keys it lacks (`api.qbd_bearer_file` only once root mode
 below made the qbd bearer),
 and keeps a replaced file as `paseka.toml.bak.<UTC time>`. `--uninstall` stops and disables the
-units it enabled, removes the binaries, units and install record `install.sh` wrote, the plugin
-files its list `install.manifest` names with the bytes it names, that list and the garden's model,
+units it enabled, removes the binaries, units and install record `install.sh` wrote, the plugin and
+connector files its list `install.manifest` names with the bytes it names, that list and the garden's model,
 and keeps
 `paseka.toml`, the token file, the state directory and the directories of `paseka-backup`,
 `~/.local/share/paseka-backup` and `~/.cache/paseka-backup`, naming each: the local backup
@@ -230,7 +230,8 @@ enabled paseka system unit of this install: `--profile system`'s engine and qb p
 whose engine names this `paseka.toml`, and the root helper `paseka-priv` (a dead one is `system
 <unit> (inactive)` with its `systemctl status` and `journalctl -u`), every socket `paseka.toml`
 names exists and takes a connection (a socket file left by a dead daemon is `connect: Connection
-refused`), the qb gateway answers C4G `health` and the routes the turns run on
+refused`; after a move from profile full to `minimal` or `system` those of the garden and the
+archive, which that profile leaves off, are named as off), the qb gateway answers C4G `health` and the routes the turns run on
 (`engine.default_route`, and `engine.compression.route` and `engine.no_ask_guard.route` when set)
 are `ready` or `degraded` in its `GET /v1/model/routes` (an unknown or `unavailable` route names the
 login command below), and
