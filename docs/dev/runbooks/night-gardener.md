@@ -241,8 +241,11 @@ last `total` line:
   for the reason in `deferred_error`);
   `screened_undated` counts the facts of stage c dropped because neither they nor their message
   have a date, `ended` those a message told as over, kept as history;
-  `identified` counts the proposals sent with the Telegram user id of their person (ADR-0186
-  section 10);
+  `identified` counts the proposals sent with the Telegram user id of their person, and
+  `accounts_written` the ids written on people the garden knew before without one, each proven by a
+  fact from the private chat with them; someone known under another name than the chat's or with two
+  accounts under one name gets none, and a namesake only spoken of in that chat can get the
+  bearer's (ADR-0186 section 10);
   `screened_assistant` and `screened_outsider` count the candidates dropped before the garden
   because the model classed them as about the assistant's own operation or about a person outside
   the owner's life (ADR-0078 section 3).

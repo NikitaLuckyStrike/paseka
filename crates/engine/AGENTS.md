@@ -104,10 +104,12 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   (ADR-0186, `night/stages/queue.rs`) over the sources
   `night.sources` lists or, for `*`, over every source of the archive; it reads the `cursor.json` of
   an earlier release as a floor and never writes it. `night/stages/counterpart.rs` tells whom a
-  private chat is with, and the facts about that person carry their Telegram user id
-  (ADR-0186 section 10); no report line or log holds an id. A record or unit is never marked done without
-  an answer of the model or the edge; a malformed answer is asked once more (not in stage g), then
-  left for the next night; a left unit of the history does not stop the run and stays in the queue,
+  private chat is with, and the facts about that person carry their Telegram user id;
+  `night/stages/accounts.rs` gives the garden the ids of people it knew before, each with a fact from
+  that chat, before stage c calls the model (ADR-0186 section 10); no report line or log holds an
+  id. A record or unit is never marked done without an answer of the model or the edge; a malformed
+  answer is asked once more (not in stage g), then left for the next night; a left unit of the
+  history does not stop the run and stays in the queue,
   and the run then stops `done_with_failures`. An answer of the garden or the archive over the client's body limit
   (`night/client.rs`, 1 MiB) ends only the stage that asked for it, with an `over_limit` report
   line naming the method; the run goes on to its next stage and stops `done_with_failures`. A seedbed batch whose answer hits `max_tokens` is split in halves

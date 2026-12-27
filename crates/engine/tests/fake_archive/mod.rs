@@ -86,8 +86,13 @@ pub(crate) fn serve(fake: &FakeGateway, entries: &Entries) {
 }
 
 /// Answers C10 `read` on `fake` with a range of the text of `originals` stored as the item of its
-/// entry `seq`; any other item is not found.
-pub(crate) fn serve_originals(fake: &FakeGateway, originals: Vec<(u64, String)>) {
+/// entry `seq`, and what `entries` holds of that item; any other item is not found.
+pub(crate) fn serve_originals(
+    fake: &FakeGateway,
+    entries: &Entries,
+    originals: Vec<(u64, String)>,
+) {
+    let stored = Arc::clone(entries);
     fake.respond(
         "POST /v1/read",
         Box::new(move |request| {
@@ -103,11 +108,30 @@ pub(crate) fn serve_originals(fake: &FakeGateway, originals: Vec<(u64, String)>)
                 |n: Option<u64>, unset: usize| n.map_or(unset, |n| usize::try_from(n).unwrap());
             let from = at(read.offset, 0);
             let to = original.len().min(from + at(read.length, original.len()));
+            let of_item = entries_of(&stored, &read.id);
             let answer = json!({"bytes_b64": base64(&original.as_bytes()[from..to]),
-                "len": original.len(), "kind": "application/json", "offset": from, "entries": []});
+                "len": original.len(), "kind": "application/json", "offset": from,
+                "entries": of_item});
             json_bytes(200, answer.to_string().as_bytes())
         }),
     );
+}
+
+/// What `entries` holds of the item `id`, as C10 `read` tells it.
+fn entries_of(entries: &Entries, id: &str) -> Vec<c10::Entry> {
+    let stored = entries.lock().unwrap();
+    stored
+        .iter()
+        .filter(|(_, listed)| listed.id == id)
+        .map(|(source, listed)| c10::Entry {
+            source: source.clone(),
+            external_id: listed.external_id.clone(),
+            who: listed.who.clone(),
+            at: listed.at,
+            kind: listed.kind.clone(),
+            put_at: listed.put_at,
+        })
+        .collect()
 }
 
 /// An entry `seq` of `external_id` by `who` made at `at`, stored at `1.0`.

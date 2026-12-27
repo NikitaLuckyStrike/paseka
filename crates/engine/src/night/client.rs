@@ -1,6 +1,7 @@
-//! The night's clients of the garden's C7 night methods, `propose` and `health`, and of the
-//! archive's C10 `sync`, `health`, `list` and `forest_put`: HTTP/1.1 with JSON bodies over their
-//! Unix sockets, one request per connection, through the engine's gateway reader.
+//! The night's clients of the garden's C7 night methods, `propose`, `people_named`, `person_facts`,
+//! `person_identifier` and `health`, and of the archive's C10 `sync`, `health`, `sources`, `list`,
+//! `read` and `forest_put`: HTTP/1.1 with JSON bodies over their Unix sockets, one request per
+//! connection, through the engine's gateway reader.
 
 use std::fmt;
 use std::path::PathBuf;
@@ -221,6 +222,48 @@ impl Garden {
         serde_json::from_slice(&answer).map_err(|_| self.0.malformed("not a ProposeResponse"))
     }
 
+    /// C7 `people_named`, one answer for each name in its place.
+    ///
+    /// # Errors
+    /// [`Error`]; an answer that leaves a name out is [`Error::Unreachable`] as malformed.
+    pub fn people_named(
+        &self,
+        request: &c7::PeopleNamedRequest,
+    ) -> Result<c7::PeopleNamedResponse, Error> {
+        let answer = self.0.call("people_named", serde_json::to_vec(request))?;
+        serde_json::from_slice(&answer)
+            .ok()
+            .filter(|told: &c7::PeopleNamedResponse| told.answers.len() == request.names.len())
+            .ok_or_else(|| self.0.malformed("not a PeopleNamedResponse of every name"))
+    }
+
+    /// C7 `person_facts`.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn person_facts(
+        &self,
+        request: &c7::PersonFactsRequest,
+    ) -> Result<c7::PersonFactsResponse, Error> {
+        let answer = self.0.call("person_facts", serde_json::to_vec(request))?;
+        serde_json::from_slice(&answer).map_err(|_| self.0.malformed("not a PersonFactsResponse"))
+    }
+
+    /// C7 `person_identifier`.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn person_identifier(
+        &self,
+        request: &c7::PersonIdentifierRequest,
+    ) -> Result<c7::PersonIdentifierResponse, Error> {
+        let answer = self
+            .0
+            .call("person_identifier", serde_json::to_vec(request))?;
+        serde_json::from_slice(&answer)
+            .map_err(|_| self.0.malformed("not a PersonIdentifierResponse"))
+    }
+
     /// C7 `forget_take`.
     ///
     /// # Errors
@@ -349,7 +392,7 @@ impl Garden {
     }
 }
 
-/// The archive's C10 `sync`, `health` and `list`, and the forest's `forest_put`.
+/// The archive's C10 `sync`, `health`, `sources`, `list` and `read`, and the forest's `forest_put`.
 #[derive(Debug, Clone)]
 pub struct Archive(Http);
 

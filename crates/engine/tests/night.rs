@@ -33,7 +33,9 @@
 //! `summary_take` into `summary_done`: a bad answer or a refusal costing only its people, nobody
 //! asked twice in a run, its share of the run's budget, and its dry run; and the Telegram user id of
 //! the person a private chat is with, from both shapes of a chat in the archive, sent with the facts
-//! about that person, held ones and rewritten seedbed records among them, and with no other fact.
+//! about that person, held ones and rewritten seedbed records among them, and with no other fact;
+//! and those ids told of the people the garden knows already, from chats earlier nights did, each
+//! with a fact from its own chat, once, and none in doubt.
 
 #![allow(missing_docs, clippy::unwrap_used)]
 
@@ -95,8 +97,25 @@ enum Hinting {
     Entity,
 }
 
+/// A person the fake garden knows.
+struct Known {
+    entity: &'static str,
+    names: Vec<&'static str>,
+    owner: bool,
+    /// Their Telegram user id.
+    account: Option<String>,
+    /// The source of each of their current facts, the newest first.
+    sources: Vec<String>,
+}
+
 #[derive(Default)]
 struct GardenState {
+    /// The people `people_named` knows.
+    known: Vec<Known>,
+    /// Whether `people_named` leaves `has_account` out, as a garden before C7 `0.36.0` does.
+    accounts_unsaid: bool,
+    /// Every `person_identifier` request.
+    told: Vec<c7::PersonIdentifierRequest>,
     seeds: Vec<Seed>,
     /// Forget rows: id, fact id, taken.
     queue: Vec<(u64, String, bool)>,
@@ -330,6 +349,7 @@ fn fake_garden(state: &Arc<Mutex<GardenState>>) -> FakeGateway {
     );
     merge_responders(&fake, state);
     summary_responders(&fake, state);
+    people_responders(&fake, state);
     health_responder(&fake, state);
     let s = Arc::clone(state);
     fake.respond(
@@ -427,6 +447,84 @@ fn merge_responders(fake: &FakeGateway, state: &Arc<Mutex<GardenState>>) {
             }
             state.merges.push(done);
             json_bytes(200, &serde_json::to_vec(&json!({"items": items})).unwrap())
+        }),
+    );
+}
+
+/// `people_named`, `person_facts` and `person_identifier` over the people the garden knows.
+fn people_responders(fake: &FakeGateway, state: &Arc<Mutex<GardenState>>) {
+    let s = Arc::clone(state);
+    fake.respond(
+        "POST /v1/people_named",
+        Box::new(move |request| {
+            let asked: c7::PeopleNamedRequest = serde_json::from_slice(&request.body).unwrap();
+            let state = s.lock().unwrap();
+            let who = |name: &String| {
+                let mut bearers = state
+                    .known
+                    .iter()
+                    .filter(|p| p.names.contains(&name.as_str()));
+                match (bearers.next(), bearers.next()) {
+                    (None, _) => json!({"status": "unknown"}),
+                    (Some(_), Some(_)) => json!({"status": "ambiguous"}),
+                    (Some(one), None) => {
+                        let mut person =
+                            json!({"entity": one.entity, "name": name, "owner": one.owner});
+                        if !state.accounts_unsaid {
+                            person["has_account"] = one.account.is_some().into();
+                        }
+                        json!({"status": "known", "person": person})
+                    }
+                }
+            };
+            let answers: Vec<Value> = asked.names.iter().map(who).collect();
+            json_bytes(200, json!({ "answers": answers }).to_string().as_bytes())
+        }),
+    );
+    let s = Arc::clone(state);
+    fake.respond(
+        "POST /v1/person_facts",
+        Box::new(move |request| {
+            let asked: c7::PersonFactsRequest = serde_json::from_slice(&request.body).unwrap();
+            assert_eq!((asked.part, asked.offset), (c7::FactsPart::Current, None));
+            let state = s.lock().unwrap();
+            let person = state.known.iter().find(|p| p.entity == asked.entity);
+            let sources = &person.unwrap().sources;
+            let facts: Vec<c7::Fact> = sources
+                .iter()
+                .take(usize::try_from(asked.limit.unwrap()).unwrap())
+                .map(|source_ref| c7::Fact {
+                    source_ref: source_ref.clone(),
+                    ..garden_fact("f-1", "A fact.")
+                })
+                .collect();
+            let more = facts.len() < sources.len();
+            let answer = json!({"facts": facts, "total": sources.len(), "more": more});
+            json_bytes(200, answer.to_string().as_bytes())
+        }),
+    );
+    let s = Arc::clone(state);
+    fake.respond(
+        "POST /v1/person_identifier",
+        Box::new(move |request| {
+            let told: c7::PersonIdentifierRequest = serde_json::from_slice(&request.body).unwrap();
+            let id = told.identifier.value.clone();
+            let mut state = s.lock().unwrap();
+            state.told.push(told.clone());
+            let held = state.known.iter().any(|p| p.account.as_ref() == Some(&id));
+            let person = state.known.iter_mut().find(|p| p.entity == told.entity);
+            let person = person.unwrap();
+            let status = if person.account.is_some() {
+                "has_account"
+            } else if held {
+                "other_holder"
+            } else if person.sources.contains(&told.source_ref) {
+                person.account = Some(id);
+                "written"
+            } else {
+                "no_fact"
+            };
+            json_bytes(200, json!({ "status": status }).to_string().as_bytes())
         }),
     );
 }
@@ -6647,7 +6745,7 @@ fn facts_told(prompt: &str) -> String {
 /// states [`facts_told`].
 fn chat_rig(entries: &fake_archive::Entries, originals: Vec<(u64, String)>) -> (Rig, Settings) {
     let archive = archive_over(entries, Vec::new());
-    fake_archive::serve_originals(&archive, originals);
+    fake_archive::serve_originals(&archive, entries, originals);
     let rig = Rig::with_archive(Vec::new(), archive);
     answering(&rig.gateway, 1_000, facts_told);
     let mut settings = rig.settings();
@@ -6981,4 +7079,328 @@ fn a_rewritten_record_keeps_its_identifiers_on_the_person_it_names() {
             ("The owner knows Ada Example.", &[]),
         ])
     );
+}
+
+/// An entry of the archive with the original of its item.
+type Stored = (c10::Listed, (u64, String));
+
+/// An id told to the garden: the entity, the id and the source.
+type Told = (String, String, String);
+
+/// The source of a fact taken from the item of the entry `seq`.
+fn item_ref(seq: u64) -> String {
+    format!("archive:{seq:064x}")
+}
+
+/// The person `entity` called `name`, without an account, whose current facts came from the items
+/// of the entries `seqs`, the newest first.
+fn knows(entity: &'static str, name: &'static str, seqs: &[u64]) -> Known {
+    Known {
+        entity,
+        names: vec![name],
+        owner: false,
+        account: None,
+        sources: seqs.iter().copied().map(item_ref).collect(),
+    }
+}
+
+/// The message `seq` of the private chat `id` by `name`, whose user id is the chat's.
+fn from_person(seq: u64, id: &str, name: &str) -> Stored {
+    chat_message(seq, id, (name, &format!("user{id}")), "Good.")
+}
+
+/// The chat `id` with `name` kept as files: its index is entry `10`, its one month entry `11`.
+fn chat_files(id: &str, name: &str) -> [(&'static str, Stored); 2] {
+    let index = chat_index(
+        10,
+        "life/telegram/chats.jsonl",
+        &[(id, name, "personal_chat")],
+    );
+    let month = chat_month(11, id, &[(name, "Good.")]);
+    [("life", index), ("life", (month, (11, "{}".to_owned())))]
+}
+
+/// A rig of [`chat_rig`] over `stored`, each under its source, after a night that did every chat
+/// while the garden knew nobody.
+fn done_chats(stored: Vec<(&str, Stored)>) -> (Rig, Settings) {
+    let mut originals = Vec::new();
+    let mut listed = Vec::new();
+    for (source, (entry, text)) in stored {
+        listed.push((source, entry));
+        originals.push(text);
+    }
+    let (rig, settings) = chat_rig(&fake_archive::of_sources(listed), originals);
+    let (stop, totals, _) = rig.run(&settings, &[Stage::History], None);
+    assert_eq!((stop, totals.accounts_written), (Stop::Done, 0));
+    (rig, settings)
+}
+
+/// The next night of `rig` when its garden knows `known`: its totals and its report.
+fn night_knowing(rig: &Rig, settings: &Settings, known: Vec<Known>) -> (night::Totals, String) {
+    rig.state.lock().unwrap().known = known;
+    let (stop, totals, path) = rig.run(settings, &[Stage::History], None);
+    assert_eq!(stop, Stop::Done);
+    (totals, std::fs::read_to_string(path.unwrap()).unwrap())
+}
+
+/// Every id `rig` told its garden, in order.
+fn told(rig: &Rig) -> Vec<Told> {
+    let state = rig.state.lock().unwrap();
+    let mut ids = Vec::new();
+    for request in &state.told {
+        assert_eq!(request.identifier.r#type, c7::IdentifierType::TelegramUser);
+        ids.push((
+            request.entity.clone(),
+            request.identifier.value.clone(),
+            request.source_ref.clone(),
+        ));
+    }
+    ids
+}
+
+/// The id `id` told of `entity` with a fact from the entry `seq`, as [`told`] gives it.
+fn telling(entity: &str, id: &str, seq: u64) -> Told {
+    (entity.to_owned(), id.to_owned(), item_ref(seq))
+}
+
+/// Both shapes of a chat, done by an earlier night: the ids go without a call of the model, are
+/// counted and are in no line of the report, and the night after sends nothing.
+#[test]
+fn the_people_of_done_chats_get_their_ids_once_and_without_the_model() {
+    let mut stored = chat_files("1000001", "Sasha Example").to_vec();
+    let owner = ("Ed", "user1000009");
+    stored.push(("chats", chat_message(20, "1000002", owner, "Good.")));
+    stored.push(("chats", from_person(21, "1000002", "Bo Example")));
+    let (rig, settings) = done_chats(stored);
+    let turns = rig.turns();
+    let known = vec![
+        knows("bo-example", "Bo Example", &[21]),
+        knows("sasha-example", "Sasha Example", &[11]),
+    ];
+    let (totals, report) = night_knowing(&rig, &settings, known);
+    let ids = [
+        telling("sasha-example", "1000001", 11),
+        telling("bo-example", "1000002", 21),
+    ];
+    assert_eq!(told(&rig), ids);
+    assert_eq!((totals.accounts_written, totals.identified), (2, 0));
+    assert_eq!((rig.turns(), totals.calls), (turns, 0));
+    let line: Value = serde_json::from_str(report.lines().last().unwrap()).unwrap();
+    assert_eq!(
+        (&line["accounts_written"], &line["usd"]),
+        (&json!(2), &json!(0.0))
+    );
+    for hidden in ["1000001", "1000002", "Example", "-example"] {
+        assert!(!report.contains(hidden), "{hidden}: {report}");
+    }
+
+    let asked = sent(&rig.garden, "POST /v1/person_facts");
+    let (stop, totals, _) = rig.run(&settings, &[Stage::History], None);
+    assert_eq!((stop, totals.accounts_written), (Stop::Done, 0));
+    assert_eq!(told(&rig), ids);
+    assert_eq!(sent(&rig.garden, "POST /v1/person_facts"), asked);
+}
+
+/// The source sent is that of the newest fact from the person's own chat, past a fact of another
+/// kind of source, one of an item the archive does not have and one from a group they write in.
+#[test]
+fn an_id_goes_with_the_newest_fact_from_its_own_chat_and_not_with_another() {
+    let (rig, settings) = done_chats(vec![
+        ("chats", from_person(1, "1000001", "Sasha")),
+        ("chats", from_person(2, "1000001", "Sasha")),
+        (
+            "chats",
+            chat_message(3, "1000003", ("Sasha", "user1000001"), "Good."),
+        ),
+        ("chats", from_person(4, "1000002", "Bo")),
+    ]);
+    let mut sasha = knows("sasha", "Sasha", &[99, 3, 2, 1]);
+    sasha.sources.insert(0, "c8:1".to_owned());
+    let bo = knows("bo", "Bo", &[3, 1]);
+    let (totals, _) = night_knowing(&rig, &settings, vec![sasha, bo]);
+    assert_eq!(told(&rig), [telling("sasha", "1000001", 2)]);
+    assert_eq!(totals.accounts_written, 1);
+}
+
+/// Names nobody bears cost no read of the archive. A group named like a person, a name of two
+/// people, the owner, a person with an account and a garden that says of nobody whether they hold
+/// one give no id.
+#[test]
+fn a_chat_without_one_sure_person_who_lacks_an_account_gives_no_id() {
+    let (rig, settings) = done_chats(vec![
+        (
+            "chats",
+            chat_message(3, "1000003", ("Cy", "user1000009"), "Good."),
+        ),
+        ("chats", from_person(4, "1000004", "Di")),
+        ("chats", from_person(5, "1000005", "Eve")),
+        ("chats", from_person(6, "1000006", "Ed")),
+        ("chats", from_person(7, "1000007", "Fay")),
+        ("chats", from_person(8, "1000008", "Gil")),
+    ]);
+    let reads = || sent(&rig.archive, "POST /v1/read");
+    let before = reads();
+    night_knowing(&rig, &settings, Vec::new());
+    assert_eq!(sent(&rig.garden, "POST /v1/people_named"), 2);
+    assert_eq!(reads(), before, "nobody known, nothing read");
+
+    let mut owner = knows("owner", "Ed", &[6]);
+    owner.owner = true;
+    let mut fay = knows("fay", "Fay", &[7]);
+    fay.account = Some("1000017".to_owned());
+    let known = vec![
+        knows("cy", "Cy", &[3]),
+        knows("di-one", "Di", &[4]),
+        knows("di-two", "Di", &[4]),
+        owner,
+        fay,
+    ];
+    night_knowing(&rig, &settings, known);
+    assert_eq!(reads(), before + 1, "only the group is looked at");
+
+    rig.state.lock().unwrap().accounts_unsaid = true;
+    night_knowing(&rig, &settings, vec![knows("gil", "Gil", &[8])]);
+    assert_eq!(sent(&rig.garden, "POST /v1/person_facts"), 0);
+    assert_eq!(told(&rig), [] as [Told; 0]);
+
+    rig.state.lock().unwrap().accounts_unsaid = false;
+    night_knowing(&rig, &settings, vec![knows("gil", "Gil", &[8])]);
+    assert_eq!(told(&rig), [telling("gil", "1000008", 8)]);
+}
+
+/// Two ids that lead to one person, by one name or two and from one source or two, are both kept
+/// back, and so is an id that leads to two people. One id in two sources is one id.
+#[test]
+fn an_id_goes_only_when_it_and_its_person_lead_to_each_other_alone() {
+    let message = |seq, id, name| ("chats", from_person(seq, id, name));
+    let two_names = || {
+        let mut sasha = knows("sasha", "Sasha", &[1, 2, 11]);
+        sasha.names.push("Alexandra");
+        vec![sasha]
+    };
+    let with_files = |stored| {
+        let mut all = chat_files("1000001", "Sasha").to_vec();
+        all.push(stored);
+        all
+    };
+    let one_name = vec![
+        message(1, "1000001", "Sasha"),
+        message(2, "1000002", "Sasha"),
+    ];
+    let aliases = vec![
+        message(1, "1000001", "Sasha"),
+        message(2, "1000002", "Alexandra"),
+    ];
+    let renamed = vec![
+        message(1, "1000001", "Sasha"),
+        message(2, "1000001", "Alexandra"),
+    ];
+    let two_people = vec![
+        knows("sasha", "Sasha", &[1]),
+        knows("alexandra", "Alexandra", &[2]),
+    ];
+    for (stored, known, ids) in [
+        (one_name, two_names(), vec![]),
+        (aliases, two_names(), vec![]),
+        (
+            with_files(message(2, "1000002", "Sasha")),
+            two_names(),
+            vec![],
+        ),
+        (renamed, two_people, vec![]),
+        (
+            with_files(message(1, "1000001", "Alexandra")),
+            two_names(),
+            vec![telling("sasha", "1000001", 1)],
+        ),
+    ] {
+        let (rig, settings) = done_chats(stored);
+        night_knowing(&rig, &settings, known);
+        assert_eq!(told(&rig), ids);
+    }
+}
+
+/// The fiftieth newest fact of a person is still looked at, the one after it is not.
+#[test]
+fn only_the_newest_facts_of_a_person_are_looked_at_for_a_proof() {
+    let (rig, settings) = done_chats(vec![("chats", from_person(1, "1000001", "Sasha"))]);
+    let behind = |newer: u32| {
+        let mut sasha = knows("sasha", "Sasha", &[]);
+        sasha.sources = (0..newer).map(|n| format!("c8:{n}")).collect();
+        sasha.sources.push(item_ref(1));
+        vec![sasha]
+    };
+    night_knowing(&rig, &settings, behind(50));
+    assert_eq!(told(&rig), [] as [Told; 0]);
+    night_knowing(&rig, &settings, behind(49));
+    assert_eq!(told(&rig), [telling("sasha", "1000001", 1)]);
+}
+
+#[test]
+fn a_dry_run_asks_the_garden_for_nobody() {
+    let (rig, settings) = done_chats(vec![("chats", from_person(1, "1000001", "Sasha"))]);
+    rig.state.lock().unwrap().known = vec![knows("sasha", "Sasha", &[1])];
+    let asked = rig.garden.requests().len();
+    dry_queue(&settings, None);
+    assert_eq!(rig.garden.requests().len(), asked);
+}
+
+/// The archive does not fit the budget, so the first call of the model labels its groups: the
+/// garden has the id by then.
+#[test]
+fn the_ids_are_told_before_the_first_call_of_the_model() {
+    let long = "Sasha Example lives in Town. ".repeat(100);
+    let sasha = ("Sasha", "user1000001");
+    let (listed, originals): (Vec<_>, Vec<_>) = (1..=12)
+        .map(|seq| chat_message(seq, "1000001", sasha, &long))
+        .unzip();
+    let entries = fake_archive::entries("chats", listed);
+    let archive = archive_over(&entries, Vec::new());
+    fake_archive::serve_originals(&archive, &entries, originals);
+    let rig = Rig::with_archive(Vec::new(), archive);
+    rig.state.lock().unwrap().known = vec![knows("sasha", "Sasha", &[1])];
+    let state = Arc::clone(&rig.state);
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&calls);
+    rig.gateway.respond(
+        "POST /v1/model/turn",
+        Box::new(move |request| {
+            let label = turn_texts(request).0.starts_with("You take stock");
+            let written = state.lock().unwrap().known[0].account.is_some();
+            seen.lock().unwrap().push((label, written));
+            streamed("{}", 100)
+        }),
+    );
+    let mut settings = rig.settings();
+    settings.sources = vec!["*".to_owned()];
+    settings.max_usd = Some(0.005);
+    settings.prices = Prices {
+        output: 0.0,
+        ..Prices::DEFAULT
+    };
+    rig.run(&settings, &[Stage::History], None);
+    assert_eq!(calls.lock().unwrap().first(), Some(&(true, true)));
+}
+
+/// An id another person holds is not written and the night goes on to its calls; a busy garden is
+/// asked again; a store that fails ends the stage before them.
+#[test]
+fn an_answer_of_the_garden_lets_the_night_go_on_and_a_failure_ends_the_stage() {
+    let (message, original) = from_person(1, "1000001", "Sasha");
+    let entries = fake_archive::entries("chats", vec![message]);
+    let (rig, settings) = chat_rig(&entries, vec![original]);
+    let mut bo = knows("bo", "Bo", &[]);
+    bo.account = Some("1000001".to_owned());
+    rig.state.lock().unwrap().known = vec![knows("sasha", "Sasha", &[1]), bo];
+    let failed = json_bytes(500, br#"{"code":"store_failed","message":"disk"}"#);
+    rig.garden.answer_once("POST /v1/person_facts", failed);
+    let (stop, _, _) = rig.run(&settings, &[Stage::History], None);
+    assert!(matches!(stop, Stop::Failed(_)), "{stop:?}");
+    assert_eq!((rig.turns(), told(&rig).len()), (0, 0));
+
+    rig.garden.answer_once("POST /v1/person_identifier", busy());
+    let (stop, totals, _) = rig.run(&settings, &[Stage::History], None);
+    assert_eq!((stop, totals.sessions), (Stop::Done, 1));
+    assert_eq!((totals.repeated, totals.accounts_written), (1, 0));
+    assert_eq!(told(&rig), [telling("sasha", "1000001", 1)]);
 }

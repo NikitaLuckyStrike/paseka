@@ -3,15 +3,15 @@
 //! carry. Any doubt gives nobody: a fact without an identifier still finds its person by name, one
 //! with a wrong identifier lands on somebody else's card.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde_json::Value;
 
 use super::{Fail, Night};
 use crate::night::client::{self, Archive};
 use crate::night::inventory::{self, Key, Shape};
-use crate::wire::c7::{IdentifierType, PersonIdentifier};
-use crate::wire::c10::Listed;
+use crate::wire::c7::{IdentifierType, PersonIdentifier, PersonRef};
+use crate::wire::c10::{Entry, Listed};
 
 /// The directory of the chats kept as monthly files, under any root; its index is the file
 /// `<directory>.jsonl`.
@@ -43,10 +43,15 @@ impl Counterpart {
 
     /// The id as the garden takes it.
     pub(super) fn identifier(&self) -> PersonIdentifier {
-        PersonIdentifier {
-            r#type: IdentifierType::TelegramUser,
-            value: self.id.clone(),
-        }
+        telegram_user(&self.id)
+    }
+}
+
+/// The Telegram user id `id` as the garden takes it.
+pub(super) fn telegram_user(id: &str) -> PersonIdentifier {
+    PersonIdentifier {
+        r#type: IdentifierType::TelegramUser,
+        value: id.to_owned(),
     }
 }
 
@@ -73,13 +78,23 @@ pub(super) struct Chats {
     authors: BTreeMap<Place, BTreeMap<String, String>>,
     /// The people of the private chats each index read lists, by id, with the chat's name.
     listed: HashMap<Place, HashMap<String, Option<String>>>,
-    /// The names that write in each chat read, with their user ids.
-    writers: HashMap<Place, Vec<(String, String)>>,
+    /// The chats kept as monthly files that have the id of a user: the index of each and the id.
+    months: HashSet<(Place, String)>,
+    /// The user id of the writer of each message read.
+    senders: Senders,
 }
+
+/// The user id of the writer of a message by its item, `None` for one that tells none.
+type Senders = HashMap<String, Option<String>>;
 
 impl Chats {
     /// Takes note of `entry` of `source`, whose key is `key`, whatever the screen makes of it.
     pub(super) fn note(&mut self, source: u16, entry: &Listed, key: &Key) {
+        if key.shape != Shape::Message
+            && let Some((index, id)) = month_of(&key.unit).filter(|(_, id)| is_user_id(id))
+        {
+            self.months.insert(((source, index), id.to_owned()));
+        }
         match key.shape {
             Shape::Message => {
                 let who = entry.who.as_deref().filter(|who| !who.trim().is_empty());
@@ -102,6 +117,35 @@ impl Chats {
                 }
             }
             Shape::Slice => {}
+        }
+    }
+}
+
+/// A chat of the stock that may be with a person: one its index says is, or one kept as messages
+/// whose id is that of a user.
+pub(super) struct Private {
+    source: u16,
+    /// The index of a chat kept as monthly files.
+    index: Option<String>,
+    /// The id of the chat, which is the person's when it is with one.
+    pub(super) id: String,
+    /// The name of the chat in its index, or every name that writes in it but the owner's roles.
+    pub(super) names: Vec<String>,
+}
+
+impl Private {
+    /// Whether `entry` of the archive is of this chat, a chat of one of `sources`, the stock's.
+    pub(super) fn holds(&self, sources: &[String], entry: &Entry) -> bool {
+        if sources.get(usize::from(self.source)) != Some(&entry.source) {
+            return false;
+        }
+        let key = inventory::key(&entry.source, &entry.external_id, &entry.kind, "");
+        match &self.index {
+            None => key.shape == Shape::Message && key.needs_who && key.unit == self.id,
+            Some(index) => {
+                key.shape != Shape::Message
+                    && month_of(&key.unit).is_some_and(|(path, id)| path == *index && id == self.id)
+            }
         }
     }
 }
@@ -163,7 +207,7 @@ fn writer_of(original: &[u8]) -> Option<String> {
 }
 
 /// Whether the archive answered that it cannot give the item, which no later try would change.
-fn unreadable(e: &client::Error) -> bool {
+pub(super) fn unreadable(e: &client::Error) -> bool {
     e.status().is_some() && !e.busy()
 }
 
@@ -184,17 +228,98 @@ impl Night<'_> {
         let Some((index, id)) = month_of(name) else {
             return Ok(None);
         };
-        let place = (source, index);
-        if !chats.listed.contains_key(&place) {
-            let original = match chats.indexes.get(&place) {
+        self.listed(archive, chats, &(source, index), id)
+    }
+
+    /// The person the chat `id` kept as monthly files is with, by its index at `place`.
+    fn listed(
+        &mut self,
+        archive: &Archive,
+        chats: &mut Chats,
+        place: &Place,
+        id: &str,
+    ) -> Result<Option<Counterpart>, Fail> {
+        if !chats.listed.contains_key(place) {
+            let original = match chats.indexes.get(place) {
                 Some((_, item)) => self.original(archive, item, unreadable)?,
                 None => None,
             };
             let people = original.map_or_else(HashMap::new, |index| personal_chats(&index.bytes));
             chats.listed.insert(place.clone(), people);
         }
-        let known = chats.listed.get(&place).and_then(|people| people.get(id));
+        let known = chats.listed.get(place).and_then(|people| people.get(id));
         Ok(known.map(|called| Counterpart::new(id, called.as_deref())))
+    }
+
+    /// The chats of the stock that may be with a person who has a name. Of the archive only the
+    /// indexes of the chats kept as monthly files are read: nothing else holds those names.
+    pub(super) fn private_chats(
+        &mut self,
+        archive: &Archive,
+        seen: &mut Chats,
+    ) -> Result<Vec<Private>, Fail> {
+        let mut private = Vec::new();
+        for (place, id) in seen.months.iter().cloned().collect::<Vec<_>>() {
+            let with = self.listed(archive, seen, &place, &id)?;
+            if let Some(called) = with.and_then(|person| person.name) {
+                private.push(Private {
+                    source: place.0,
+                    index: Some(place.1),
+                    id,
+                    names: vec![called],
+                });
+            }
+        }
+        for ((source, id), authors) in &seen.authors {
+            private.push(Private {
+                source: *source,
+                index: None,
+                id: id.clone(),
+                names: authors
+                    .keys()
+                    .filter(|who| !inventory::owner_role(Some(who.as_str())))
+                    .cloned()
+                    .collect(),
+            });
+        }
+        Ok(private)
+    }
+
+    /// Those of `people`, by name, whose name the person `chat` is with bears in it; nobody when
+    /// the chat is with no person.
+    pub(super) fn bearers<'p>(
+        &mut self,
+        archive: &Archive,
+        seen: &mut Chats,
+        chat: &Private,
+        people: &'p HashMap<String, PersonRef>,
+    ) -> Result<Vec<&'p PersonRef>, Fail> {
+        let known = chat
+            .names
+            .iter()
+            .filter_map(|who| people.get(who).map(|person| (who, person)));
+        if chat.index.is_some() {
+            return Ok(known.map(|(_, person)| person).collect());
+        }
+        let place = (chat.source, chat.id.clone());
+        let authors = seen.authors.get(&place);
+        let mut found = Vec::new();
+        for (who, person) in known {
+            let Some(item) = authors.and_then(|first| first.get(who)) else {
+                continue;
+            };
+            let sender = self.sender(archive, &mut seen.senders, item)?;
+            if sender.as_ref() == Some(&chat.id) {
+                found.push(person);
+            }
+        }
+        if !found.is_empty() {
+            let writers = self.writers(archive, seen, &place)?;
+            if self.saved_messages(archive, seen, &place, &writers)? {
+                found.clear();
+            }
+        }
+        Ok(found)
     }
 
     /// The person the chat `place` kept as messages is with: the writer whose user id is the id of
@@ -249,7 +374,7 @@ impl Night<'_> {
         Ok(false)
     }
 
-    /// The names that write in `place` with their user ids, from one item of each, read once a run.
+    /// The names that write in `place` with their user ids, from one item of each.
     /// A name of the owner's role and one whose item gives no user id are left out.
     fn writers(
         &mut self,
@@ -257,20 +382,31 @@ impl Night<'_> {
         chats: &mut Chats,
         place: &Place,
     ) -> Result<Vec<(String, String)>, Fail> {
-        if let Some(known) = chats.writers.get(place) {
-            return Ok(known.clone());
-        }
         let mut found = Vec::new();
         for (name, item) in chats.authors.get(place).into_iter().flatten() {
             if inventory::owner_role(Some(name)) {
                 continue;
             }
-            let original = self.original(archive, item, unreadable)?;
-            if let Some(id) = original.and_then(|message| writer_of(&message.bytes)) {
+            if let Some(id) = self.sender(archive, &mut chats.senders, item)? {
                 found.push((name.clone(), id));
             }
         }
-        chats.writers.insert(place.clone(), found.clone());
         Ok(found)
+    }
+
+    /// The user id of the writer of the message `item`, read once a run into `senders`.
+    fn sender(
+        &mut self,
+        archive: &Archive,
+        senders: &mut Senders,
+        item: &str,
+    ) -> Result<Option<String>, Fail> {
+        if let Some(known) = senders.get(item) {
+            return Ok(known.clone());
+        }
+        let original = self.original(archive, item, unreadable)?;
+        let id = original.and_then(|message| writer_of(&message.bytes));
+        senders.insert(item.to_owned(), id.clone());
+        Ok(id)
     }
 }
