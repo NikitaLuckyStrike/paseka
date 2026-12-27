@@ -57,6 +57,7 @@ UNSTARTED_EXIT = 126  # the shell's code for a command it cannot run: the accept
 STUCK_ROUNDS = 2
 BREAK_LINES = 20
 BREAK_CHARS = 2000
+VENDOR_ERROR_CHARS = 200
 SHOWN_PROCESSES = 3
 SHOWN_CMDLINE = 100
 STOP_UNIT_TIMEOUT_S = 30
@@ -651,7 +652,8 @@ class Dispatcher:
                 if self.no_result(c, r):
                     self.fail_broken(c, r)
                 elif self.ended_on_error(r):
-                    self.fail(c, f"worker {r['status']}: {r['error'] or r['outcome']}", feedback=self.break_context(r))
+                    self.fail(c, f"worker {r['status']}: {r['error'] or r['outcome']}{self.vendor_error(r)}",
+                              feedback=self.break_context(r))
                 else:
                     self.fail(c, f"worker {r['status']}: {r['error'] or r['outcome']}")
                 return 1
@@ -1324,6 +1326,13 @@ class Dispatcher:
             return False
         terminal = heads.terminal_event(r['vendor'], self.head_log(r))
         return terminal is not None and terminal[0]
+
+    def vendor_error(self, r):
+        """`: ` and the error text of the head run's terminal event, on one line, redacted and cut, for the reason a
+        card shows; empty without one."""
+        _, text = heads.terminal_event(r['vendor'], self.head_log(r)) or (False, '')
+        text = inspect.redact(' '.join(text.split()))[:VENDOR_ERROR_CHARS]
+        return f': {text}' if text else ''
 
     @staticmethod
     def tail_section(name, body):

@@ -265,7 +265,9 @@ its last `turn.completed`, `turn.failed` or `error` (exec). The text of an error
 transcript, which cannot go on). Text of the
 head's own work (assistant messages, tool calls and results) never decides: only a log without a terminal event is
 matched, and then only its lines that are no stream event. A run no pattern matches is `before_first_token` when it
-wrote no output token; the reaper gives that class to a head that was gone before it wrote a log line.
+wrote no output token; the reaper gives that class to a head that was gone before it wrote a log line. A head
+run without a class that exits non-zero after an error event fails its round with that event's text in the reason
+(`Dispatcher.vendor_error`: one line, redacted, at most 200 characters), so the card shows why the answer broke off.
 
 `session_poisoned` fails the round (`Dispatcher.fail`, one retry) with the run's break context as the next worker's
 feedback, and the next head is a new session: the hive passes no resume flag. The retry starts at once, unless the

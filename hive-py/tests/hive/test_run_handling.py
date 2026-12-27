@@ -344,7 +344,7 @@ def test_a_head_that_exited_on_a_vendor_error_gets_a_round_with_its_last_lines(w
     run = runs.run(rid)
     Path(run['run_dir'], 'head.log').write_text('\n'.join(head_stream(run['vendor'], WORK_401, UNCLASSIFIED)))
     ended(world, rid, 1)
-    assert handled(conn, d, cid) == (1, [('retry', {'round': 1, 'reason': 'worker exited: exit 1'})])
+    assert handled(conn, d, cid) == (1, [('retry', {'round': 1, 'reason': f'worker exited: exit 1: {UNCLASSIFIED}'})])
     feedback = api.card_row(conn, cid)['feedback']
     assert feedback.startswith(f'Run {rid} (worker) ended without a result: exit 1.\n')
     assert UNCLASSIFIED in feedback
@@ -401,6 +401,18 @@ def test_an_identical_report_goes_on_when_the_owner_steered_since_the_earlier_ru
 
 
 # ── a worker run its provider failed ─────────────────────────────────────
+
+def test_the_vendor_error_in_a_reason_is_one_short_line_without_credentials(world):
+    _, conn, d, runs = world
+    cid = mk(conn, '[ok] vendor error')
+    rid = started(world, cid)
+    run = runs.run(rid)
+    said = 'API Error: malformed vendor stream:\n  token=abc123 ' + 'x' * 300
+    Path(run['run_dir'], 'head.log').write_text('\n'.join(head_stream(run['vendor'], WORK_401, said)))
+    ended(world, rid, 1)
+    shown = ('API Error: malformed vendor stream: token=[REDACTED] ' + 'x' * 300)[:200]
+    assert handled(conn, d, cid) == (1, [('retry', {'round': 1, 'reason': f'worker exited: exit 1: {shown}'})])
+
 
 def test_a_successful_via_run_ends_only_the_cooldown_of_its_via(world, tmp_path):
     cfg, conn, d, _ = world
