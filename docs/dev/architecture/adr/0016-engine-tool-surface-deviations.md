@@ -110,8 +110,11 @@ segment: at most 8 worker threads, a 420 s deadline, results in call order. Thes
   `"limit_reason": "scan_limit"` where the reference sets `"search_timeout"`.
 - A line over 32 KiB is matched in pieces of that size that share 4 KiB, with a look at the
   interrupt before each, since the time of a match grows with the line and the pattern. Anchors and
-  word boundaries hold for the whole line; a match longer than 4 KiB that crosses the end of a
-  piece can be missed.
+  word boundaries hold for the whole line. A pattern whose match may be longer than 4 KiB (`.*`,
+  `x+`, `.{0,2000}`) is matched over the last 256 KiB of the line at once, so a line up to that
+  size is searched as a whole. In a longer line a long match that starts earlier can be missed;
+  the result then counts the lines without a match in its `_partial` note, which says that they
+  were searched only in part and names the first.
 - Results come in the name order of a depth-first walk; ripgrep's order is that of its
   parallel traversal. `target='files'` sorts by modification time, newest first, as the
   reference does.
