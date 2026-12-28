@@ -246,9 +246,10 @@ impl Marks {
             return;
         }
         self.empty += 1;
+        let listed = self.ranges.len();
         match self.ranges.last_mut() {
             Some((_, last)) if *last + 1 == self.page => *last = self.page,
-            _ if self.ranges.len() <= MAX_RANGES => self.ranges.push((self.page, self.page)),
+            _ if listed <= MAX_RANGES => self.ranges.push((self.page, self.page)),
             _ => {}
         }
     }
