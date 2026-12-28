@@ -45,6 +45,11 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   one place that decides who may ask for urgent work: a tool call whose arguments set `urgent` to
   `true`, such as `hive_create`'s, is refused unless the turn is `Origin::TopLevelOwner`. An
   owner-designed addition, not a port.
+- The policy `wide-walk` (`src/policy/wide_walk.rs`, ADR-0016 section 16), always in the chain,
+  refuses a `terminal` command that walks the root, `/home` or a whole home folder (`find`, `du`,
+  `grep -r`, `ls -R`, `tree`, `fd`, `rg`, also behind `sudo`, `timeout`, `ssh` or `sh -c`) and says
+  how to narrow it; the comment `# whole-tree` in the command lets it run. It is a hint about time,
+  not a safety floor: what it cannot read passes.
 - Synchronous: no async runtime, no background threads or timers when idle, except a lane's idle
   compaction in `serve` (ADR-0025 section 4), whose thread waits only after a turn left its
   session at the compaction threshold and ends with that compaction or the next turn's start,

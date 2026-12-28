@@ -403,6 +403,23 @@ and `view_image` (ADR-0184).
 | `archive_read` | The same decision: the archive's originals are read only through the engine | No reference module: its name, description, parameters and answers are new text, and its behaviour is ADR-0051 section 6. |
 | `set_model` | The owner's request of 2026-11-25 to switch the model from inside the chat in words, not only with `/model` | No reference module: the model's own `/model <alias>`. It lists the gateway's route aliases (C4g `routes`) or stores one with the session of the turn's key, as C6 `set_route` does, so later turns run on it until `/new`; with `global` it also stores the alias as the engine's default route, as a global C6 `set_route` does (ADR-0094); only in a turn whose prompt is the owner's, and only an alias the gateway lists. |
 
+### 16. Walks of a whole home folder or disk (amendment of 2026-12-28)
+
+The reference runs any search the model writes. Over one week the owner's assistant spent about 40
+minutes in `find`, `du` and recursive `grep` over the whole home folder or `/`, single ones up to 135
+s, for things that lay in one known folder. The policy `wide-walk` refuses such a `terminal` command
+before it runs; the refusal names the path and says how to narrow it.
+
+- Wide are `/`, `/home`, a folder right in `/home`, `/root` and the engine's `HOME`, given as they
+  are, by `~` or `$HOME`, by a glob of all their entries, or as the working directory (`workdir`, a
+  `cd` before the command). A walk of any other folder runs as before.
+- Judged are `find`, `du`, `tree`, `fd`, `rg` with a path, `ls -R` and `grep -r`, also behind `sudo`,
+  `nice`, `timeout` and kin, in a command substitution, in `sh -c` and in a command over `ssh`. A
+  `find`, `fd` or `tree` at most three levels deep runs: it is how an unknown folder is found.
+- A walk that has to be that wide runs with the comment `# whole-tree` in the command.
+- It is a hint about time, not a safety floor: a path that a variable supplies, or a command the
+  lexer cannot read, passes.
+
 ## Consequences
 
 - A model that learned the reference tools calls the same names with the same arguments; the
