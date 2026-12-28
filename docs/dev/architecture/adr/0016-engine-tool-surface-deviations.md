@@ -433,6 +433,23 @@ and `view_image` (ADR-0184).
 - Without `pdftotext` the description does not mention PDF, and the refusal names the package and a
   way that needs no root.
 
+### 17. Walks of a whole home folder or disk (amendment of 2026-12-28)
+
+The reference runs any search the model writes. Over one week the owner's assistant spent about 40
+minutes in `find`, `du` and recursive `grep` over the whole home folder or `/`, single ones up to 135
+s, for things that lay in one known folder. The policy `wide-walk` refuses such a `terminal` command
+before it runs; the refusal names the path and says how to narrow it.
+
+- Wide are `/`, `/home`, a folder right in `/home`, `/root` and the engine's `HOME`, given as they
+  are, by `~` or `$HOME`, by a glob of all their entries, or as the working directory (`workdir`, a
+  `cd` before the command). A walk of any other folder runs as before.
+- Judged are `find`, `du`, `tree`, `fd`, `rg` with a path, `ls -R` and `grep -r`, also behind `sudo`,
+  `nice`, `timeout` and kin, in a command substitution, in `sh -c` and in a command over `ssh`. A
+  `find`, `fd` or `tree` at most three levels deep runs: it is how an unknown folder is found.
+- A walk that has to be that wide runs with the comment `# whole-tree` in the command.
+- It is a hint about time, not a safety floor: a path that a variable supplies, or a command the
+  lexer cannot read, passes.
+
 ## Consequences
 
 - A model that learned the reference tools calls the same names with the same arguments; the
