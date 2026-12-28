@@ -48,6 +48,22 @@ fn unsure(g: &mut Garden, c: c7::ProposeRequest, now: i64) -> String {
     outcome.proposal_id
 }
 
+/// The owner replaces the waiting `proposal` by `replacement` at `now`; what became of it.
+fn replaced(
+    g: &mut Garden,
+    proposal: String,
+    replacement: c7::ProposeRequest,
+    now: i64,
+) -> c7::ProposalStatus {
+    let replace = c7::ResolveRequest {
+        proposal_id: proposal,
+        action: c7::ResolveAction::Replace,
+        replacement: Some(replacement),
+        entity: None,
+    };
+    g.garden_resolve(&replace, now).unwrap().status
+}
+
 /// A guess that agents retell, by the same text, by another wording the judge merges and by its
 /// echo to the first of them, stays a guess of agents, while its proof count rises.
 #[test]
@@ -176,19 +192,14 @@ fn an_accepted_item_of_an_agent_is_confirmed_by_the_owner() {
     );
 }
 
-/// A replacement counts as the owner's decision for the fact it writes, whatever its kind, and a
+/// A replacement of the kind `agent` counts as the owner's decision for the fact it writes, and a
 /// rejected item counts for nothing.
 #[test]
 fn a_replacement_is_confirmed_by_the_owner_and_a_rejected_item_is_not() {
     let mut g = lexical_garden(&[], &[]);
     let item = unsure(&mut g, said_by(Agent, "s1-t1", DOG_TOO), T0);
-    let replace = c7::ResolveRequest {
-        proposal_id: item,
-        action: c7::ResolveAction::Replace,
-        replacement: Some(said_by(Agent, "s1-t2", DOG)),
-        entity: None,
-    };
-    g.garden_resolve(&replace, T0 + HOUR).unwrap();
+    let status = replaced(&mut g, item, said_by(Agent, "s1-t2", DOG), T0 + HOUR);
+    assert_eq!(status, c7::ProposalStatus::Accepted);
     assert_eq!(
         stated(&mut g, DOG, T0 + 2 * HOUR),
         by_kind(Agent, [1, 1, 0, 0])
@@ -201,6 +212,31 @@ fn a_replacement_is_confirmed_by_the_owner_and_a_rejected_item_is_not() {
     assert_eq!(
         stated(&mut g, DOG, T0 + 2 * HOUR),
         by_kind(Agent, [0, 1, 0, 0])
+    );
+}
+
+/// A replacement in the owner's own words is one act and one observation of theirs, whether it writes
+/// a fact or repeats a current one.
+#[test]
+fn a_replacement_of_the_owners_own_is_one_observation() {
+    let own = said_by(Owner, "msg:42", DOG);
+    let mut g = lexical_garden(&[], &[]);
+    let item = unsure(&mut g, said_by(Agent, "s1-t1", DOG_TOO), T0);
+    let status = replaced(&mut g, item, own.clone(), T0 + HOUR);
+    assert_eq!(status, c7::ProposalStatus::Accepted);
+    assert_eq!(
+        stated(&mut g, DOG, T0 + 2 * HOUR),
+        by_kind(Owner, [1, 0, 0, 0])
+    );
+
+    let mut g = lexical_garden(&[], &[]);
+    let item = unsure(&mut g, said_by(Agent, "s1-t1", DOG_TOO), T0);
+    let_in(&mut g, &said_by(Agent, "s2-t1", DOG), T0);
+    let status = replaced(&mut g, item, own, T0 + HOUR);
+    assert_eq!(status, c7::ProposalStatus::Duplicate);
+    assert_eq!(
+        stated(&mut g, DOG, T0 + 2 * HOUR),
+        by_kind(Agent, [1, 1, 0, 0])
     );
 }
 

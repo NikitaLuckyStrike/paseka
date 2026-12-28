@@ -1062,7 +1062,8 @@ impl<'a> Edge<'a> {
     /// favour of the replacement. An accepted candidate without `valid_from` starts when it was
     /// said, not at the decision. A replacement passes the same refusal checks as a proposal; a
     /// refused one leaves the item open. The owner's decision is one more statement of theirs for the
-    /// fact it writes, repeats or keeps. Like a propose, it commits whole or not at all.
+    /// fact it writes, repeats or keeps, unless its replacement is of the kind `owner`: then the
+    /// replacement is that statement. Like a propose, it commits whole or not at all.
     ///
     /// # Errors
     ///
@@ -1167,7 +1168,10 @@ impl<'a> Edge<'a> {
             }
         };
         if let Outcome::Accepted { fact, .. } | Outcome::Duplicate { fact, .. } = &outcome {
-            self.owner_decided(id)?;
+            // The owner's own replacement is the statement of this act already.
+            if action == c7::ResolveAction::Accept || source_kind(&chosen) != SourceKind::Owner {
+                self.owner_decided(id)?;
+            }
             if let Some(written) = written.filter(|w| w != fact) {
                 self.retract(&written, fact, false, now)?;
             }
@@ -1212,7 +1216,7 @@ impl<'a> Edge<'a> {
         })
     }
 
-    /// Keeps with the decided row `id` that the owner decided for its fact, one statement of theirs
+    /// Keeps with the decided row `id` that the owner's decision is a statement of theirs for its fact
     /// ([`crate::statements`]).
     fn owner_decided(&self, id: i64) -> Result<(), EdgeError> {
         self.store.conn().execute(

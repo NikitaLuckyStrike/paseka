@@ -123,7 +123,8 @@ pub(crate) fn takes_back(store: &Store, fact: &Fact) -> Result<bool, EdgeError> 
     Ok(all(store, fact)?.iter().any(|s| s.takes_back))
 }
 
-/// The C7 counts of the observations of `fact` by kind of source.
+/// The C7 counts of the observations of `fact` by kind of source. The same candidate proposed again
+/// is a retried call (ADR-0055 section 2) and no second statement on any day.
 ///
 /// # Errors
 ///

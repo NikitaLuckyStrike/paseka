@@ -720,9 +720,10 @@ const HAS_INTO_NAME: &str =
     "SELECT 1 FROM pragma_table_info('merge_journal') WHERE name = 'into_name'";
 
 /// What schema 31 adds: the kind of the source of a decided proposal's statement, whether it takes
-/// something back and whether the owner decided for its fact, which [`crate::statements`] reads. A
-/// row decided before has no kind; a fact that waits for the judge takes the mark of its queued
-/// candidate, which serde writes as `"takes_back":true` and no text in it can form.
+/// something back and whether the owner's decision is a statement of its own for the fact, which
+/// [`crate::statements`] reads. A row decided before has no kind; a fact that waits for the judge
+/// takes the mark of its queued candidate, which serde writes as `"takes_back":true` and no text
+/// in it can form.
 const SCHEMA_31: &str = r#"
 ALTER TABLE edge_proposal ADD COLUMN source_kind TEXT
     CHECK (source_kind IN ('owner', 'raw', 'internet', 'agent'));

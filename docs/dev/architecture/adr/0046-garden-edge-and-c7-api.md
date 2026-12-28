@@ -109,7 +109,8 @@ bare `propose`.
      outside the new fact's valid interval, and `replace` writes the replacement as below and
      retracts the new fact in favour of it; an `as_of` before the decision answers as before.
      `accept` and `replace` are one statement of the owner for the fact they write, repeat or
-     keep (section 5), whatever kind of source the candidate has. A replacement passes
+     keep (section 5): the decision itself, whatever kind of source the candidate has, or a
+     replacement of the kind `owner`, which the decision adds nothing to. A replacement passes
      the same refusal checks; a refused one, an ambiguous name included, is the error
      `ReplacementRefused` and the item stays open. `accept` of an `ambiguous_entity` item
      needs `entity`, one of its `entity_candidates`, and writes the fact to that entity;
@@ -145,7 +146,9 @@ bare `propose`.
    recording, and how many observations the `owner`, `agents`, `other` sources (`raw` and
    `internet`) and `unknown` ones made. One observation is one `source_ref` of one kind, and for
    a ref that is no item of the archive one such ref on one UTC day of what was said, since a
-   model writes these refs freely. Counted together are the fact, the versions it is a copy of,
+   model writes these refs freely. The owner's `accept` of an item or `replace` by a statement of
+   another kind is one observation of the owner besides that statement; a `replace` by the owner's
+   own statement is that one observation. Counted together are the fact, the versions it is a copy of,
    the versions that gave way to one of these with the same normalised text and the facts a
    judge merged into one of these, each with its own repetitions, unless the change was undone;
    a version superseded because it says something else is not. A repetition stored before the
