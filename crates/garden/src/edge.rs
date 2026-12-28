@@ -19,7 +19,8 @@ use crate::model::{
 };
 use crate::search::{self, SearchError};
 use crate::store::{
-    COPIED_FROM, LinkReason, PASSAGE_TRIES, Store, StoreError, Writer, link, norm, sqlite_class,
+    COPIED_FROM, LinkReason, PASSAGE_TRIES, Store, StoreError, Writer, link, norm, source_kind_str,
+    sqlite_class,
 };
 use crate::translit;
 use crate::wire::c7;
@@ -454,6 +455,16 @@ impl<'a> Names<'a> {
     }
 }
 
+/// An open digest item.
+struct Item {
+    candidate: c7::ProposeRequest,
+    /// The entities an `ambiguous_entity` item's name could name.
+    named: Vec<Entity>,
+    /// The fact already written that a judge called a contradiction of `rival`.
+    written: Option<FactId>,
+    rival: Option<FactId>,
+}
+
 /// What reconciliation found for a candidate that passed the checks.
 enum Verdict {
     Duplicate(FactId),
@@ -706,8 +717,7 @@ impl<'a> Edge<'a> {
                     return Ok(outcome);
                 }
                 let id = self.record("duplicate", None, None, None, now)?;
-                let said = Some(self.said(candidate, now));
-                self.repeat(row_id(&id), &fact, &candidate.source_ref, said, now)?;
+                self.repeat(row_id(&id), &fact, candidate, Some(said), now)?;
                 Ok(Outcome::Duplicate { proposal: id, fact })
             }
             Verdict::Conflict(old, _) => {
@@ -726,7 +736,7 @@ impl<'a> Edge<'a> {
                 let unjudged = restated.is_empty() || self.any_waits(&restated)?;
                 let id = self.record("pending", None, None, None, now)?;
                 let outcome =
-                    self.decide(row_id(&id), &id, entity, candidate, span, &restated, now)?;
+                    self.decide(&id, entity, candidate, Some(said), span, &restated, now)?;
                 if let Outcome::Accepted { fact, .. } = &outcome
                     && candidate.attribute.is_none()
                     && candidate.secret_ref.is_none()
@@ -778,7 +788,8 @@ impl<'a> Edge<'a> {
                 seed,
             };
             let id = edge.record("pending", None, None, None, now)?;
-            let outcome = edge.decide(row_id(&id), &id, entity, c, span, &[], now)?;
+            let said = Some(edge.said(c, now));
+            let outcome = edge.decide(&id, entity, c, said, span, &[], now)?;
             let Outcome::Accepted { fact, .. } = &outcome else {
                 return Err(Trial::Proof);
             };
@@ -1050,7 +1061,8 @@ impl<'a> Edge<'a> {
     /// `accept` the rival in favour of it outside its interval, and `replace` retracts it in
     /// favour of the replacement. An accepted candidate without `valid_from` starts when it was
     /// said, not at the decision. A replacement passes the same refusal checks as a proposal; a
-    /// refused one leaves the item open. Like a propose, it commits whole or not at all.
+    /// refused one leaves the item open. The owner's decision is one more statement of theirs for the
+    /// fact it writes, repeats or keeps. Like a propose, it commits whole or not at all.
     ///
     /// # Errors
     ///
@@ -1080,34 +1092,13 @@ impl<'a> Edge<'a> {
         entity: Option<&str>,
         now: UnixTime,
     ) -> Result<Outcome, EdgeError> {
-        let not_open = || EdgeError::NotOpen(proposal_id.to_owned());
-        let corrupt = || EdgeError::Corrupt(proposal_id.to_owned());
         let id = row_id(proposal_id);
-        let (queued, named, written, rival) = self
-            .store
-            .conn()
-            .query_row(
-                "SELECT candidate, entity_candidates, fact_id, conflicts_with FROM edge_proposal
-                 WHERE id = ?1 AND status = 'queued'",
-                params![id],
-                |r| {
-                    Ok((
-                        r.get::<_, Option<String>>(0)?,
-                        r.get::<_, Option<String>>(1)?,
-                        r.get::<_, Option<String>>(2)?.map(FactId),
-                        r.get::<_, Option<String>>(3)?.map(FactId),
-                    ))
-                },
-            )
-            .optional()?
-            .ok_or_else(not_open)?;
-        let queued = queued
-            .and_then(|c| serde_json::from_slice::<c7::ProposeRequest>(c.as_bytes()).ok())
-            .ok_or_else(corrupt)?;
-        let named = match named {
-            Some(ids) => named_entities(self.store, &ids, proposal_id)?,
-            None => Vec::new(),
-        };
+        let Item {
+            candidate: queued,
+            named,
+            written,
+            rival,
+        } = self.open_item(proposal_id)?;
         let picked = match (action, entity) {
             (c7::ResolveAction::Accept, Some(e)) => Some(
                 named
@@ -1121,11 +1112,11 @@ impl<'a> Edge<'a> {
             }
             (_, None) => None,
         };
-        if let Some(written) = &written
-            && let Some(outcome) =
-                self.settle_written(id, action, written, &rival.ok_or_else(corrupt)?, now)?
-        {
-            return Ok(outcome);
+        if let Some(written) = &written {
+            let rival = rival.ok_or_else(|| EdgeError::Corrupt(proposal_id.to_owned()))?;
+            if let Some(outcome) = self.settle_written(id, action, written, &rival, now)? {
+                return Ok(outcome);
+            }
         }
         let chosen = match action {
             c7::ResolveAction::Reject => {
@@ -1160,10 +1151,11 @@ impl<'a> Edge<'a> {
         if let Some(reason) = self.preflight(&chosen, entity.as_ref(), span, now) {
             return Err(EdgeError::ReplacementRefused(reason));
         }
+        // The row of an accepted item holds when its candidate was said.
+        let said = (action == c7::ResolveAction::Replace).then_some(said);
         let outcome = match verdict {
             Verdict::Duplicate(fact) => {
-                let said = (action == c7::ResolveAction::Replace).then_some(said);
-                self.repeat(id, &fact, &chosen.source_ref, said, now)?;
+                self.repeat(id, &fact, &chosen, said, now)?;
                 Outcome::Duplicate {
                     proposal: proposal_id.to_owned(),
                     fact,
@@ -1171,17 +1163,63 @@ impl<'a> Edge<'a> {
             }
             // The owner decided: a conflict is what they chose to override.
             Verdict::Accept(restated) | Verdict::Conflict(_, restated) => {
-                self.decide(id, proposal_id, entity, &chosen, span, &restated, now)?
+                self.decide(proposal_id, entity, &chosen, said, span, &restated, now)?
             }
         };
-        if let (Some(written), Outcome::Accepted { fact, .. } | Outcome::Duplicate { fact, .. }) =
-            (&written, &outcome)
-            && fact != written
-        {
-            self.retract(written, fact, false, now)?;
+        if let Outcome::Accepted { fact, .. } | Outcome::Duplicate { fact, .. } = &outcome {
+            self.owner_decided(id)?;
+            if let Some(written) = written.filter(|w| w != fact) {
+                self.retract(&written, fact, false, now)?;
+            }
         }
         self.learn(&chosen, &outcome, now)?;
         Ok(outcome)
+    }
+
+    /// What the open digest item `proposal_id` holds.
+    fn open_item(&self, proposal_id: &str) -> Result<Item, EdgeError> {
+        let corrupt = || EdgeError::Corrupt(proposal_id.to_owned());
+        let (candidate, named, written, rival) = self
+            .store
+            .conn()
+            .query_row(
+                "SELECT candidate, entity_candidates, fact_id, conflicts_with FROM edge_proposal
+                 WHERE id = ?1 AND status = 'queued'",
+                params![row_id(proposal_id)],
+                |r| {
+                    Ok((
+                        r.get::<_, Option<String>>(0)?,
+                        r.get::<_, Option<String>>(1)?,
+                        r.get::<_, Option<String>>(2)?.map(FactId),
+                        r.get::<_, Option<String>>(3)?.map(FactId),
+                    ))
+                },
+            )
+            .optional()?
+            .ok_or_else(|| EdgeError::NotOpen(proposal_id.to_owned()))?;
+        let candidate = candidate
+            .and_then(|c| serde_json::from_slice::<c7::ProposeRequest>(c.as_bytes()).ok())
+            .ok_or_else(corrupt)?;
+        let named = match named {
+            Some(ids) => named_entities(self.store, &ids, proposal_id)?,
+            None => Vec::new(),
+        };
+        Ok(Item {
+            candidate,
+            named,
+            written,
+            rival,
+        })
+    }
+
+    /// Keeps with the decided row `id` that the owner decided for its fact, one statement of theirs
+    /// ([`crate::statements`]).
+    fn owner_decided(&self, id: i64) -> Result<(), EdgeError> {
+        self.store.conn().execute(
+            "UPDATE edge_proposal SET owner_decided = 1 WHERE id = ?1",
+            [id],
+        )?;
+        Ok(())
     }
 
     /// The part of the owner's decision on item `id`, a contradiction between the written fact
@@ -1201,6 +1239,7 @@ impl<'a> Edge<'a> {
             c7::ResolveAction::Accept => {
                 self.retract(rival, written, true, now)?;
                 self.close(id, "accepted", None, Some(written), now)?;
+                self.owner_decided(id)?;
                 return Ok(Some(Outcome::Accepted {
                     proposal: proposal_name(id),
                     fact: written.clone(),
@@ -1425,25 +1464,28 @@ impl<'a> Edge<'a> {
         })
     }
 
-    /// Writes `c` for proposal row `id` and records the outcome; a write the store refuses is
-    /// an `invalid` rejection that keeps nothing of the write.
+    /// Writes `c`, said at `said`, else at the time its row holds, for the proposal `name` and records
+    /// the outcome; a write the store refuses is an `invalid` rejection that keeps nothing of the
+    /// write.
     #[allow(clippy::too_many_arguments)]
     fn decide(
         &mut self,
-        id: i64,
         name: &str,
         entity: Option<Entity>,
         c: &c7::ProposeRequest,
+        said: Option<UnixTime>,
         span: Span,
         restated: &[Fact],
         now: UnixTime,
     ) -> Result<Outcome, EdgeError> {
+        let id = row_id(name);
         let written = self
             .store
             .atomically(|store| write(store, entity, c, span, restated, id, now));
         match written {
             Ok(fact) => {
                 self.close(id, "accepted", None, Some(&fact), now)?;
+                self.state(id, c, said)?;
                 Ok(Outcome::Accepted {
                     proposal: name.to_owned(),
                     fact,
@@ -1573,21 +1615,39 @@ impl<'a> Edge<'a> {
         Ok(())
     }
 
-    /// Marks row `id` a duplicate of `fact` that `source_ref` said at `said`, else at the time the
-    /// row holds. The source tells whose identifiers the fact keeps ([`identifiers::follow_split`]).
+    /// Marks row `id` a duplicate of `fact` by the statement `c` ([`Edge::state`]).
     fn repeat(
         &mut self,
         id: i64,
         fact: &FactId,
-        source_ref: &str,
+        c: &c7::ProposeRequest,
         said: Option<UnixTime>,
         now: UnixTime,
     ) -> Result<(), EdgeError> {
         self.close(id, "duplicate", None, Some(fact), now)?;
+        self.state(id, c, said)
+    }
+
+    /// Keeps with row `id` the statement `c`, said at `said`, else at the time the row holds: its
+    /// source, the kind of it and whether it takes something back. The source tells whose
+    /// identifiers the fact keeps ([`identifiers::follow_split`]).
+    fn state(
+        &self,
+        id: i64,
+        c: &c7::ProposeRequest,
+        said: Option<UnixTime>,
+    ) -> Result<(), EdgeError> {
         self.store.conn().execute(
-            "UPDATE edge_proposal SET said_at = coalesce(?2, said_at), source_ref = ?3
+            "UPDATE edge_proposal SET said_at = coalesce(?2, said_at), source_ref = ?3,
+                 source_kind = ?4, takes_back = ?5
              WHERE id = ?1",
-            params![id, said, source_ref],
+            params![
+                id,
+                said,
+                c.source_ref,
+                source_kind_str(source_kind(c)),
+                c.takes_back == Some(true)
+            ],
         )?;
         Ok(())
     }

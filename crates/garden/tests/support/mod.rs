@@ -9,7 +9,7 @@
 //! one without verdicts that lets every waiting fact in, what C7 `search` and `pointers` answer
 //! the owner or a person, the pages of C7 `people`, `person` and `person_facts`, the summaries
 //! of people due, handed over and shown, the owner's forget and its clearing, every row of a store
-//! as text, the pairs `merge_take` offers and a verdict of the merge judge, and the gardens fed the
+//! as text, the counted statements of a fact, the pairs `merge_take` offers and a verdict of the merge judge, and the gardens fed the
 //! same records that a rebuild from the archive compares, with the old one's decisions, their apply
 //! and a second one.
 //! A test file adds its own methods to [`Scratch`] in an `impl Scratch` block of its own.
@@ -595,6 +595,61 @@ pub(crate) fn hits(
 pub(crate) fn repeat(g: &mut Garden, c: &c7::ProposeRequest, now: i64) {
     let outcome = &bulk_import(g, std::slice::from_ref(c), now)[0];
     assert_eq!(outcome.status, c7::ProposalStatus::Duplicate, "{outcome:?}");
+}
+
+/// The owner's decision on the waiting `proposal`.
+pub(crate) fn resolved(
+    g: &mut Garden,
+    proposal: &str,
+    action: c7::ResolveAction,
+    entity: Option<&str>,
+    at: i64,
+) -> c7::ProposalStatus {
+    let req = c7::ResolveRequest {
+        proposal_id: proposal.into(),
+        action,
+        replacement: None,
+        entity: entity.map(str::to_owned),
+    };
+    g.garden_resolve(&req, at).unwrap().status
+}
+
+/// Writes `c` at `now` ([`accept`]) and lets it past the night's judge; the fact's id.
+pub(crate) fn let_in(g: &mut Garden, c: &c7::ProposeRequest, now: i64) -> String {
+    let id = accept(g, c, now);
+    settle(&mut g.store_mut(), now);
+    id
+}
+
+/// A candidate about Ada Example that `source` said in `source_ref` ([`cand_from`]).
+pub(crate) fn said_by(source: c7::SourceKind, source_ref: &str, fact: &str) -> c7::ProposeRequest {
+    c7::ProposeRequest {
+        source_kind: Some(source),
+        ..cand_from(source_ref, fact)
+    }
+}
+
+/// The statements C7 `search` counts at `now` for the fact that says `text`.
+pub(crate) fn stated(g: &mut Garden, text: &str, now: i64) -> c7::FactStatements {
+    searched(g, None, text, None, Some(true), Some(20), now)
+        .into_iter()
+        .find(|f| f.fact == text)
+        .unwrap()
+        .statements
+        .unwrap()
+}
+
+/// The counts of a fact `first` stated by that kind of source: `owner`, `agents`, `other`,
+/// `unknown`.
+pub(crate) fn by_kind(first: c7::SourceKind, counts: [u64; 4]) -> c7::FactStatements {
+    let [owner, agents, other, unknown] = counts;
+    c7::FactStatements {
+        first: Some(first),
+        owner,
+        agents,
+        other,
+        unknown,
+    }
 }
 
 /// The ids of the facts and records `facts`, in order.

@@ -13,7 +13,7 @@ use paseka_garden::wire::c7;
 use support::{
     OWNER_NAME, about, accept, account, all_rows, bulk_import, cand_of, done, entity, entity_id,
     fact_saying, hint, identifier, identifiers, lexical_garden, merge, new, order, owner_garden,
-    repeat, telling, undo, verdict,
+    repeat, resolved, telling, undo, verdict,
 };
 
 const NOW: i64 = 1_800_000_000;
@@ -68,23 +68,6 @@ fn reached(g: &mut Garden, ids: &[&str], at: i64) -> Vec<String> {
 
 fn aliases(g: &Garden, id: &str) -> Vec<String> {
     g.store().entity(&entity_id(id)).unwrap().unwrap().aliases
-}
-
-/// The owner's decision on the waiting `proposal`.
-fn resolved(
-    g: &mut Garden,
-    proposal: &str,
-    action: c7::ResolveAction,
-    entity: Option<&str>,
-    at: i64,
-) -> c7::ProposalStatus {
-    let req = c7::ResolveRequest {
-        proposal_id: proposal.into(),
-        action,
-        replacement: None,
-        entity: entity.map(str::to_owned),
-    };
-    g.garden_resolve(&req, at).unwrap().status
 }
 
 #[test]

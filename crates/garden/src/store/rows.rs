@@ -135,7 +135,8 @@ pub(super) fn decode_vector_into(b: &[u8], v: &mut Vec<f32>) -> bool {
     rest.is_empty()
 }
 
-pub(super) fn source_kind_str(k: SourceKind) -> &'static str {
+/// The stored name of `k`.
+pub(crate) fn source_kind_str(k: SourceKind) -> &'static str {
     match k {
         SourceKind::Owner => "owner",
         SourceKind::Raw => "raw",
@@ -144,7 +145,8 @@ pub(super) fn source_kind_str(k: SourceKind) -> &'static str {
     }
 }
 
-fn parse_source_kind(s: &str) -> Option<SourceKind> {
+/// The kind stored as `s` ([`source_kind_str`]).
+pub(crate) fn parse_source_kind(s: &str) -> Option<SourceKind> {
     [
         SourceKind::Owner,
         SourceKind::Raw,

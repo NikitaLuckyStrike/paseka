@@ -325,6 +325,9 @@
           "description": "1 plus the `duplicate` proposals that named this fact.",
           "minimum": 1
         },
+        "statements": {
+          "$ref": "#/$defs/FactStatements"
+        },
         "recheck_before_acting": {
           "type": "boolean",
           "description": "The fact's lifetime kind (`law`) must be re-checked before acting on it; absent = false."
@@ -358,6 +361,42 @@
         "valid_from",
         "source_ref",
         "score"
+      ],
+      "additionalProperties": false
+    },
+    "FactStatements": {
+      "type": "object",
+      "description": "Who stated a written fact: observations by kind of source, counted over its repetitions, its earlier versions of the same text and the facts merged into it. One observation is one `source_ref` of one kind, on one UTC day unless it is an item of the archive; an `accept` or `replace` in the digest is one of the owner. `first` is the kind of the source that said it first, absent when that one was kept without a kind.",
+      "properties": {
+        "first": {
+          "$ref": "#/$defs/SourceKind"
+        },
+        "owner": {
+          "type": "integer",
+          "description": "Observations of the owner.",
+          "minimum": 0
+        },
+        "agents": {
+          "type": "integer",
+          "description": "Observations of agents.",
+          "minimum": 0
+        },
+        "other": {
+          "type": "integer",
+          "description": "Observations of raw material and of the internet.",
+          "minimum": 0
+        },
+        "unknown": {
+          "type": "integer",
+          "description": "Observations the garden kept without the kind of their source.",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "owner",
+        "agents",
+        "other",
+        "unknown"
       ],
       "additionalProperties": false
     },

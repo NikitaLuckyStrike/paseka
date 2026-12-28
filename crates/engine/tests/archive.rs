@@ -67,6 +67,7 @@ fn fact(text: &str) -> c7::Fact {
         expires_at: None,
         pinned: None,
         proof_count: None,
+        statements: None,
         recheck_before_acting: None,
         unprocessed: None,
         passage: None,

@@ -405,6 +405,28 @@ fn a_person_with_many_facts_is_close_without_a_mark() {
     assert_eq!(asked.question.unwrap().entity, "p-mia");
 }
 
+/// A fact that takes something back is no proof of the one it refutes, whichever of the two the check
+/// calls the repeat, also after the judge has let it in.
+#[test]
+fn a_retraction_and_the_fact_it_refutes_are_never_merged() {
+    let mut g = garden();
+    let retraction = c7::ProposeRequest {
+        takes_back: Some(true),
+        ..cand("Bob", "Bob never played chess.")
+    };
+    let back = support::let_in(&mut g, &retraction, NOW - DAY);
+    for (fact, other) in [(back.as_str(), "f-chess"), ("f-chess", back.as_str())] {
+        let duplicate = found(fact, Some(other), c7::CardRelation::Duplicate);
+        let outcomes = hand(&mut g, "p-bob", &[], vec![duplicate]);
+        assert_eq!(outcomes[0].applied, c7::ReconcileApplied::NotApplied);
+    }
+    assert!(current(g.store(), &back) && current(g.store(), "f-chess"));
+    let owner = support::by_kind(c7::SourceKind::Owner, [1, 0, 0, 0]);
+    for text in ["Bob plays chess.", "Bob never played chess."] {
+        assert_eq!(support::stated(&mut g, text, NOW), owner, "{text}");
+    }
+}
+
 /// Once the sources were read, a later word replaces an earlier one of a better ranked source, but
 /// not what the owner stated.
 #[test]

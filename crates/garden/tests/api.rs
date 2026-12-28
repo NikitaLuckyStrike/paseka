@@ -943,6 +943,7 @@ fn a_record_is_found_as_an_unprocessed_fact_until_its_expiry_and_then_the_questi
             expires_at: Some(f64::from(1_000 + 3 * 3_600)),
             pinned: None,
             proof_count: None,
+            statements: None,
             recheck_before_acting: None,
             unprocessed: Some(true),
             passage: None,

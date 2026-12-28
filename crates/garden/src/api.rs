@@ -43,6 +43,7 @@ use crate::places::{
 use crate::places_search::{self, FindError};
 use crate::rerank::Reranker;
 use crate::search::{self, PointerGate, SearchError, SearchParams, Searcher, is_trivial_prompt};
+use crate::statements;
 use crate::store::{
     ForgetRef, Indexed, SeedRecord, SplitInto, SplitOrder, Store, StoreError, Writer,
 };
@@ -2037,10 +2038,10 @@ fn fit(item: &mut c7::MergeItem, max: usize) -> Result<Option<usize>, ApiError> 
     Ok(Some(total))
 }
 
-/// A garden fact as C7 answers it with the score `relevance`: its stored quote, proof count, pin,
-/// `recheck_before_acting`, and `disputed` with `conflicts_with` and `conflict_note` while it is
-/// in an open contradiction the night's judge recorded (ADR-0096 section 4), which `conflicts`
-/// holds, read once per request.
+/// A garden fact as C7 answers it with the score `relevance`: its stored quote, proof count,
+/// statements by kind of source, pin, `recheck_before_acting`, and `disputed` with
+/// `conflicts_with` and `conflict_note` while it is in an open contradiction the night's judge
+/// recorded (ADR-0096 section 4), which `conflicts` holds, read once per request.
 ///
 /// # Errors
 ///
@@ -2053,6 +2054,7 @@ pub(crate) fn wire_fact(
 ) -> Result<c7::Fact, ApiError> {
     let entity = store.entity(&fact.entity)?;
     let proofs = proof_count(store, &fact.id)?;
+    let statements = statements::counted(store, &fact)?;
     let pinned = store.pinned_at(&fact.id)?.map(|_| true);
     let conflict = conflicts.of(&fact.id);
     let ttl = store.ttl_table();
@@ -2072,6 +2074,7 @@ pub(crate) fn wire_fact(
         expires_at: fact.expires_at.map(as_f64),
         pinned,
         proof_count: Some(proofs),
+        statements: Some(statements),
         unprocessed: None,
         passage: None,
         disputed: conflict.map(|_| true),
@@ -2107,6 +2110,7 @@ fn record_fact(
         expires_at: r.expires_at.map(as_f64),
         pinned: None,
         proof_count: None,
+        statements: None,
         recheck_before_acting: None,
         unprocessed: (!passage).then_some(true),
         passage: passage.then_some(true),

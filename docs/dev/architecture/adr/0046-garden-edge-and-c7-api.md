@@ -76,8 +76,9 @@ bare `propose`.
      rival.
    - `duplicate`: a version the garden believes now has the same normalised text
      (case-folded, whitespace collapsed, trailing punctuation dropped), starts no later and
-     ends at the same time. Its `source_ref` stays on the proposal row, and it raises the
-     fact's proof count (section 5).
+     ends at the same time. Its `source_ref`, the kind of its source and its mark `takes_back`
+     stay on the proposal row, and it raises the fact's proof count and its statements
+     (section 5).
    - reconciliation: the rivals are the versions believed now whose valid interval overlaps
      the candidate's and that set the same `attribute` (the versions the store closes) or
      say the same text (a new interval for the same statement is an update). The candidate
@@ -106,7 +107,9 @@ bare `propose`.
      top-k reconciliation `reject` retracts the new fact in favour of its rival
      (`superseded_by`), `accept` retracts the rival in favour of the new fact and keeps it
      outside the new fact's valid interval, and `replace` writes the replacement as below and
-     retracts the new fact in favour of it; an `as_of` before the decision answers as before. A replacement passes
+     retracts the new fact in favour of it; an `as_of` before the decision answers as before.
+     `accept` and `replace` are one statement of the owner for the fact they write, repeat or
+     keep (section 5), whatever kind of source the candidate has. A replacement passes
      the same refusal checks; a refused one, an ambiguous name included, is the error
      `ReplacementRefused` and the item stays open. `accept` of an `ambiguous_entity` item
      needs `entity`, one of its `entity_candidates`, and writes the fact to that entity;
@@ -137,10 +140,20 @@ bare `propose`.
    acknowledgement) is not searched and yields no miss, on both tiers. A returned fact carries
    `proof_count`: 1 plus the `duplicate` proposals that named it or a version a merge of
    entities copied into it (ADR-0044), so a merge carries the count to the copy on the
-   survivor; every other new version starts at 1.
+   survivor; every other new version starts at 1. It also carries `statements` (C7 0.38.0): the
+   kind of the source that stated it `first`, by the time it was said and then by the order of
+   recording, and how many observations the `owner`, `agents`, `other` sources (`raw` and
+   `internet`) and `unknown` ones made. One observation is one `source_ref` of one kind, and for
+   a ref that is no item of the archive one such ref on one UTC day of what was said, since a
+   model writes these refs freely. Counted together are the fact, the versions it is a copy of,
+   the versions that gave way to one of these with the same normalised text and the facts a
+   judge merged into one of these, each with its own repetitions, unless the change was undone;
+   a version superseded because it says something else is not. A repetition stored before the
+   garden kept the kind of its source is `unknown`, and `first` is absent when that one was the
+   first. `ulei_garden::statements` reads them by key per fact.
 6. Deviations from the research the garden follows, deliberate for this sketch:
-   - A confirmation counts only in `proof_count`; facts carry no trust or helpfulness
-     counters, C7 has no feedback method, and no quotes are derived from the duplicates,
+   - A confirmation counts only in `proof_count` and `statements`; facts carry no trust or
+     helpfulness counters, C7 has no feedback method, and no quotes are derived from the duplicates,
      whose `source_ref` stays on their proposal rows.
    - The memory query rewrite of the reference agent is not ported: it asks a model, and the
      garden reaches no model (models only through the gateway; the passive tier uses none).

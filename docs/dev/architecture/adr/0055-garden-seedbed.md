@@ -200,8 +200,8 @@ In `search` a record is a C7 `Fact` with `fact_id` its ref `seed:<seq>`, `unproc
 `fact` its text, `entity` the resolved entity's id, else the name as written, else the empty
 string, `valid_from` and `valid_to` the record's (section 1), `kind`, `domain`, `source_kind` and
 `source_ref` as written, and `disputed: true` with `conflicts_with` when the record is disputed,
-and `expires_at` when it has one. `pinned`, `proof_count` and `recheck_before_acting` are absent:
-they belong to facts.
+and `expires_at` when it has one. `pinned`, `proof_count`, `statements` and
+`recheck_before_acting` are absent: they belong to facts.
 
 In `pointers` a record passes the same `PointerGate` through its lexical score and is a
 `Pointer` with `fact_id` its ref, `unprocessed: true`, `disputed: true` when disputed, `entity`
