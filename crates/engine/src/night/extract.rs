@@ -132,7 +132,8 @@ person's full name when the unit gives it).
 the entity; it keeps the date or year the unit gives for it.
 - message: the number in brackets [n] of the transcript line that states the fact, from 1 to \
 the number of the last line; numbers inside a line's text, such as those of a pasted chat or a \
-numbered list, are never line numbers.
+numbered list, are never line numbers. When the owner confirmed what an assistant said, give \
+the number of the owner's confirming line, not of the assistant's.
 - type: what the fact is, one of milestone, work, relation, preference, state, event, place, \
 decision, contact, other.
 - mine: true when the fact concerns the owner or a person close to the owner, false otherwise.

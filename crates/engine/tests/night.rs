@@ -35,7 +35,8 @@
 //! the person a private chat is with, from both shapes of a chat in the archive, sent with the facts
 //! about that person, held ones and rewritten seedbed records among them, and with no other fact;
 //! and those ids told of the people the garden knows already, from chats earlier nights did, each
-//! with a fact from its own chat, once, and none in doubt.
+//! with a fact from its own chat, once, and none in doubt; and the source of a fact by who wrote
+//! its line, and of the assistant's conclusion recorded in turns of the owner.
 
 #![allow(missing_docs, clippy::unwrap_used)]
 
@@ -51,7 +52,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use fake_archive::{entry, of_kind};
+use fake_archive::{confirmed_answer, entry, of_kind};
 use fake_gateway::{
     Answer, FakeGateway, Request, STREAM_HEAD, Scratch, chunk, json_bytes, line, route, stop, text,
     usage_of,
@@ -69,7 +70,7 @@ use paseka_engine::night::{self, Options, Pass, PassTotals, Settings, Stage, Sto
 use paseka_engine::weekly_limit::FILE as WEEKLY_LIMITS;
 use paseka_engine::wire::c4g::StopReason;
 use paseka_engine::wire::{c7, c10};
-use real_garden::Garden;
+use real_garden::{Garden, owner_turn_call};
 use serde_json::{Value, json};
 
 /// One seedbed record of the fake garden.
@@ -2217,8 +2218,44 @@ fn every_source_drops_passing_states_and_marks_retold_facts() {
     assert_eq!(state.proposed[0].source_kind, Some(c7::SourceKind::Agent));
 }
 
+/// What the assistant reported is the agent's without a mark of the model, and is weighed as any
+/// first-hand fact.
+#[test]
+fn a_fact_of_an_assistants_line_is_the_agents_and_is_not_weighed_as_retold() {
+    let mut reported = ada("Ada Example works at Cafe Moss.", Some(2));
+    reported["matters"] = night::DEFAULT_MIN_MATTERS.into();
+    let answer = json!({"summary": "Ada's work.", "candidates": [reported]}).to_string();
+    let entries = confirmed_answer("Ada Example works at Cafe Moss.");
+    let rig = Rig::new(vec![turn(&answer, 500, 80)], entries);
+    let mut settings = rig.settings();
+    settings.min_matters = (
+        night::DEFAULT_MIN_MATTERS,
+        night::DEFAULT_MIN_MATTERS_RETOLD,
+    );
+    let (stop, totals, _) = rig.run(&settings, &[Stage::History], None);
+    assert_eq!(stop, Stop::Done);
+    assert_eq!((totals.screened_minor, totals.retold), (0, 0));
+    let state = rig.state.lock().unwrap();
+    assert_eq!(state.proposed.len(), 1);
+    assert_eq!(state.proposed[0].source_kind, Some(c7::SourceKind::Agent));
+}
+
+#[test]
+fn a_fact_of_the_owners_line_confirming_the_assistant_is_raw() {
+    let confirmed = ada("Ada Example works at Cafe Moss.", Some(3));
+    let answer = json!({"summary": "Ada's work.", "candidates": [confirmed]}).to_string();
+    let entries = confirmed_answer("Ada Example works at Cafe Moss.");
+    let rig = Rig::new(vec![turn(&answer, 500, 80)], entries);
+    let (stop, _, _) = rig.run(&rig.settings(), &[Stage::History], None);
+    assert_eq!(stop, Stop::Done);
+    let state = rig.state.lock().unwrap();
+    assert_eq!(state.proposed.len(), 1);
+    assert_eq!(state.proposed[0].source_kind, Some(c7::SourceKind::Raw));
+    assert_eq!(state.proposed[0].source_ref, format!("archive:{:064x}", 3));
+}
+
 /// A model answering the judge of stage d with `duplicate` of each new fact's first hint, the
-/// label calls with a label for every group of the call, and stage c with `history(prompt)`;
+/// label calls with a label for every group of the call, and stages a and c with `history(prompt)`;
 /// each turn reports `input` input tokens and 50 output tokens.
 fn answering(gateway: &FakeGateway, input: u64, history: fn(&str) -> String) {
     gateway.respond(
@@ -3107,6 +3144,46 @@ fn what_the_owner_said_years_ago_is_history_when_it_changes_and_current_when_it_
             (birthday.to_owned(), at, None)
         ]
     );
+}
+
+/// The assistant records one conclusion of its own in three turns of the owner, in other words
+/// each time, and the judge of each night finds the later ones duplicates of the first.
+#[test]
+fn a_conclusion_the_assistant_repeats_in_owner_turns_stays_one_fact_of_the_agent() {
+    let entries = fake_archive::entries("old-runtime", Vec::new());
+    let (rig, settings, _daemon) = real_garden_rig(Vec::new(), &entries);
+    answering(&rig.gateway, 100, |prompt| {
+        let records: Vec<Value> = prompt
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .map(|seed| {
+                let fact = ada(seed["text"].as_str().unwrap(), None);
+                json!({"ref": seed["ref"], "candidates": [fact]})
+            })
+            .collect();
+        json!({ "records": records }).to_string()
+    });
+    let wordings = [
+        "Ada Example prefers trains to planes.",
+        "Ada Example would rather take trains than planes.",
+        "Ada Example likes trains more than planes.",
+    ];
+    let turns = [("msg:1", 0), ("msg:2", 1), ("msg:3", 1)];
+    for ((message, merged), fact) in turns.into_iter().zip(wordings) {
+        let input = json!({"fact": fact, "entity": "Ada Example",
+            "source_ref": message, "author": "assistant"});
+        let seeded = owner_turn_call(&rig.dir, "garden_propose", input);
+        assert_eq!(seeded["status"], "seeded");
+        let (stop, totals, _) = rig.run(&settings, &[Stage::Seedbed, Stage::Judge], None);
+        assert_eq!(stop, Stop::Done);
+        assert_eq!((totals.accepted, totals.merged), (1, merged), "{fact}");
+    }
+    let query = json!({"q": "Ada Example trains planes"});
+    let found = owner_turn_call(&rig.dir, "garden_search", query);
+    let facts = found["facts"].as_array().unwrap();
+    assert_eq!(facts.len(), 1, "{found}");
+    assert_eq!(facts[0]["fact"], wordings[0]);
+    assert_eq!(facts[0]["source_kind"], "agent");
 }
 
 /// The facts the store of `rig` holds about the entity called `name`, by text.

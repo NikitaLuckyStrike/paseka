@@ -92,11 +92,14 @@ the lines go are as below.
 ### 4. `garden_propose`
 
 - Registered only when `garden.socket` is set. Input: C2 `GardenProposeInput` (`fact`, `entity`,
-  `source_ref`, each required and not blank).
-- The candidate goes to C7 `propose` with `source_kind` `owner` in a top-level owner turn (the
-  owner's input on the main channel, `Origin::TopLevelOwner`) and `agent` in any other. The
-  owner's "remember this" and corrections are what ADR-0055 section 2 names as the tool's source.
-  An event's text or a side channel must not be able to write at the owner's rank. No other field
+  `source_ref`, each required and not blank) and the optional `author`, `owner` for what the owner
+  said themself or `assistant` for the assistant's own conclusion or guess. Another `author` is an
+  error of the call.
+- The source of the fact follows who stated it, not the turn it was recorded in. The candidate
+  goes to C7 `propose` with `source_kind` `owner` only for `author` `owner` in a top-level owner
+  turn (the owner's input on the main channel, `Origin::TopLevelOwner`). Without `author`, for
+  `assistant` and in any other turn it is `agent`: a guess of the assistant, an event's text or a
+  side channel must not be able to write at the owner's rank. No other field
   is set: no `pin`, which the owner sets through the garden's own clients, and no `private`.
 - A `seeded` answer is `success`, `status`, `ref` (the record's `seed:<seq>`, which `forget`
   takes) and a `note` that the record is unprocessed and the night review decides. With
@@ -112,7 +115,8 @@ the lines go are as below.
 section 6), and its description points to `garden_search` for a fact alone. `garden_search`
 says to use it first for a fact about the owner and on a pointer, and `archive_search` for past
 conversations and originals. `garden_propose` says it is for the owner's "remember" and
-corrections and that the night decides. The two tools follow `archive_read` in the tool list.
+corrections and that the night decides, and it and the memory guidance (ADR-0161) ask for
+`author`. The two tools follow `archive_read` in the tool list.
 
 ## Consequences
 
@@ -122,8 +126,8 @@ corrections and that the night decides. The two tools follow `archive_read` in t
   before its first model step; a garden that is down costs only a failed connect.
 - A changed core profile rewrites the stored prompt's tail once, which re-reads that tail of the
   cached prefix on the next request.
-- The deviations from ADR-0047 sections 3a and 3c are the re-read of the core file per turn and
-  `as_of` beside C2's input; the rest is ADR-0047 section 3 as written.
+- The deviations from ADR-0047 sections 3a and 3c are the re-read of the core file per turn, and
+  `as_of` and `author` beside C2's inputs; the rest is ADR-0047 section 3 as written.
 
 ## Rules carried over from retired ADRs
 

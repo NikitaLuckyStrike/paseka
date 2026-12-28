@@ -1,11 +1,18 @@
 //! The `paseka-garden` daemon of this build for the engine's tests. A test crate uses it with
 //! `mod fake_gateway; mod real_garden;`.
 
+#![allow(dead_code, reason = "each test crate uses its own part of the module")]
+
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+
+use paseka_engine::garden::Client;
+use paseka_engine::policy::Origin;
+use paseka_engine::tools::{Context, GardenPropose, GardenSearch, Interrupt, Registry};
+use serde_json::Value;
 
 use crate::fake_gateway::Scratch;
 
@@ -72,4 +79,34 @@ impl Drop for Garden {
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
+}
+
+/// The answer of `garden_propose` or `garden_search`, called as `name` with `input` in a turn of
+/// the owner over the daemon started in `dir`.
+pub(crate) fn owner_turn_call(dir: &Scratch, name: &str, input: Value) -> Value {
+    let client = Client::new(dir.path("garden.sock"));
+    let mut registry = Registry::new();
+    registry
+        .register(Box::new(GardenPropose::new(
+            client.clone(),
+            Origin::TopLevelOwner,
+        )))
+        .unwrap();
+    registry
+        .register(Box::new(GardenSearch::new(client)))
+        .unwrap();
+    let Value::Object(input) = input else {
+        panic!("not an object: {input}")
+    };
+    let interrupt = Interrupt::new();
+    let out = registry.execute(
+        name,
+        &input,
+        Context {
+            cwd: &dir.0,
+            interrupt: &interrupt,
+        },
+    );
+    assert!(!out.is_error, "{}", out.content);
+    serde_json::from_str(&out.content).unwrap()
 }

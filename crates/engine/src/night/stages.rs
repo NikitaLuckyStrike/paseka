@@ -38,6 +38,7 @@ use crate::night::extract::{
 };
 use crate::night::judge::{self, JUDGE_SYSTEM, PROMPT_VERSION};
 use crate::night::people;
+use crate::night::render::Message;
 use crate::night::spend::{Budget, estimate_output, estimate_tokens};
 use crate::night::state::{self, Report};
 use crate::night::{
@@ -1990,25 +1991,31 @@ pub fn seed_proposal(
     Ok(request)
 }
 
-/// The proposal of `candidate` from the archive item `id`, whose message was written at `at`: raw
-/// material with the item as its evidence (ADR-0055 section 6). The garden dates a proposal without
-/// times by its clock, so a fact of a message without a time counts as observed when it starts, and
-/// one without a start of its own is dropped rather than given a date no source names. `assistant` is
-/// the entity of [`Settings::assistant_entity`].
+/// The proposal of `candidate` from the archive line `message`, with its item as the evidence
+/// (ADR-0055 section 6): the agent's when the fact is `retold` or an assistant wrote the line, else
+/// raw material. The garden dates a proposal without times by its clock, so a fact of a message
+/// without a time counts as observed when it starts, and one without a start of its own is dropped
+/// rather than given a date no source names. `assistant` is the entity of
+/// [`Settings::assistant_entity`].
 ///
 /// # Errors
 /// [`Screened`] when the screen drops the candidate.
 #[allow(clippy::cast_precision_loss, reason = "the clock's seconds")]
 pub fn history_proposal(
     candidate: &Candidate,
-    id: &str,
-    at: Option<f64>,
+    message: &Message,
+    retold: bool,
     assistant: &str,
 ) -> Result<ProposeRequest, Screened> {
-    let mut request = proposal(candidate, format!("archive:{id}"), assistant)?;
-    request.source_kind = Some(SourceKind::Raw);
+    let mut request = proposal(candidate, format!("archive:{}", message.id), assistant)?;
+    let agent = retold || message.who.eq_ignore_ascii_case("assistant");
+    request.source_kind = Some(if agent {
+        SourceKind::Agent
+    } else {
+        SourceKind::Raw
+    });
     let now = crate::journal::unix_now() as f64;
     let starts = request.valid_from.map(|from| from.min(now));
-    request.observed_at = Some(at.or(starts).ok_or(Screened::Undated)?);
+    request.observed_at = Some(message.observed().or(starts).ok_or(Screened::Undated)?);
     Ok(request)
 }
