@@ -38,8 +38,9 @@
 //! with a fact from its own chat, once, and none in doubt; and the source of a fact by who wrote
 //! its line, an event among them, in a session and in a chat export, what that source does to a
 //! person's held facts and card, and the source of the assistant's conclusion recorded in turns of
-//! the owner; and a statement taken back, from the mark of stages a and c to the judge's verdict on
-//! the fact it refutes, and an owner's record the model leaves without an answer.
+//! the owner, and its mark until the owner says the same; and a statement taken back, from the mark
+//! of stages a and c to the judge's verdict on the fact it refutes, and an owner's record the model
+//! leaves without an answer.
 
 #![allow(missing_docs, clippy::unwrap_used)]
 
@@ -72,7 +73,7 @@ use paseka_engine::night::{self, Options, Pass, PassTotals, Settings, Stage, Sto
 use paseka_engine::weekly_limit::FILE as WEEKLY_LIMITS;
 use paseka_engine::wire::c4g::StopReason;
 use paseka_engine::wire::{c7, c10};
-use real_garden::{Garden, digested, found_facts, owner_turn_call, verdicts_on};
+use real_garden::{Garden, MARK, digested, found_facts, owner_turn_call, recalled, verdicts_on};
 use serde_json::{Value, json};
 
 /// One seedbed record of the fake garden.
@@ -3299,23 +3300,26 @@ fn what_the_owner_said_years_ago_is_history_when_it_changes_and_current_when_it_
     );
 }
 
+/// An answer of stage a that keeps the text of each record of `prompt` as a fact about Ada Example.
+fn kept_about_ada(prompt: &str) -> String {
+    let records: Vec<Value> = prompt
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .map(|seed| {
+            let fact = ada(seed["text"].as_str().unwrap(), None);
+            json!({"ref": seed["ref"], "candidates": [fact]})
+        })
+        .collect();
+    json!({ "records": records }).to_string()
+}
+
 /// The assistant records one conclusion of its own in three turns of the owner, in other words
 /// each time, and the judge of each night finds the later ones duplicates of the first.
 #[test]
 fn a_conclusion_the_assistant_repeats_in_owner_turns_stays_one_fact_of_the_agent() {
     let entries = fake_archive::entries("old-runtime", Vec::new());
     let (rig, settings, _daemon) = real_garden_rig(Vec::new(), &entries);
-    answering(&rig.gateway, 100, |prompt| {
-        let records: Vec<Value> = prompt
-            .lines()
-            .map(|line| serde_json::from_str::<Value>(line).unwrap())
-            .map(|seed| {
-                let fact = ada(seed["text"].as_str().unwrap(), None);
-                json!({"ref": seed["ref"], "candidates": [fact]})
-            })
-            .collect();
-        json!({ "records": records }).to_string()
-    });
+    answering(&rig.gateway, 100, kept_about_ada);
     let wordings = [
         "Ada Example prefers trains to planes.",
         "Ada Example would rather take trains than planes.",
@@ -3337,6 +3341,41 @@ fn a_conclusion_the_assistant_repeats_in_owner_turns_stays_one_fact_of_the_agent
     assert_eq!(facts.len(), 1, "{found}");
     assert_eq!(facts[0]["fact"], wordings[0]);
     assert_eq!(facts[0]["source_kind"], "agent");
+}
+
+/// The owner says in other words what the assistant concluded, and the judge of the next night merges
+/// the two: the conclusion stays the wording shown, without its mark.
+#[test]
+fn a_conclusion_is_marked_until_a_night_merges_what_the_owner_said() {
+    let entries = fake_archive::entries("old-runtime", Vec::new());
+    let (rig, settings, _daemon) = real_garden_rig(Vec::new(), &entries);
+    answering(&rig.gateway, 100, kept_about_ada);
+    let guess = "Ada Example prefers trains to planes.";
+    let confirmed = "Ada Example would rather take trains than planes.";
+    for (author, message, fact, merged) in [
+        ("assistant", "msg:1", guess, 0),
+        ("owner", "msg:2", confirmed, 1),
+    ] {
+        let input = json!({"fact": fact, "entity": "Ada Example",
+            "source_ref": message, "author": author});
+        let seeded = owner_turn_call(&rig.dir, "garden_propose", input);
+        assert_eq!(seeded["status"], "seeded");
+        let (stop, totals, _) = rig.run(&settings, &[Stage::Seedbed, Stage::Judge], None);
+        assert_eq!(stop, Stop::Done);
+        assert_eq!((totals.accepted, totals.merged), (1, merged), "{fact}");
+
+        let mark = (author == "assistant").then_some(MARK);
+        let query = json!({"q": "Ada Example trains planes"});
+        let found = owner_turn_call(&rig.dir, "garden_search", query);
+        let facts = found["facts"].as_array().unwrap();
+        assert_eq!(facts.len(), 1, "{found}");
+        assert_eq!(facts[0]["fact"], guess);
+        assert_eq!(facts[0]["unconfirmed"].as_str(), mark, "{found}");
+        let context = recalled(&rig.dir, "Does Ada Example prefer trains to planes?");
+        assert_eq!(context.matches("\n- ").count(), 1, "{context}");
+        assert!(context.contains(guess), "{context}");
+        assert_eq!(context.contains(MARK), mark.is_some(), "{context}");
+    }
 }
 
 /// The facts the store of `rig` holds about the entity called `name`, by text.

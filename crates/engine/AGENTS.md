@@ -32,7 +32,9 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   `who_undo`; the owner's own turns only). The source of a proposed fact follows who stated it:
   in a top-level owner turn `garden_propose` sends `owner` for `author` `owner` and `raw` for
   `document`, else and in any other turn `agent` (ADR-0077 section 4). `tests/garden.rs` runs them
-  on the fake and once on a real `paseka-garden serve`.
+  on the fake and once on a real `paseka-garden serve`. `garden::unconfirmed` alone decides which
+  fact is only the assistant's conclusion; the recall, `garden_search` and the garden tier of
+  `archive_search` mark it with the words of `garden::UNCONFIRMED` (ADR-0156 section 0).
 - The one test of a real gateway is `tests/qb_contract.rs`: qb's binary at the pin, on fake vendors,
   ignored in the ordinary run and run by the CI job `qb-contract` (ADR-0038 section 6).
 - MCP servers are reached only on loopback over the `gateway.rs` reader (ADR-0015, ADR-0026);
