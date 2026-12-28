@@ -157,7 +157,7 @@ pub(crate) fn verdicts_on(prompt: &str, refuted: &str, relation: &str) -> String
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
-    let refutes = |hint: &Value| {
+    let worded_so = |hint: &Value| {
         lines
             .iter()
             .any(|l| l["earlier"]["ref"] == *hint && l["earlier"]["text"] == refuted)
@@ -170,7 +170,7 @@ pub(crate) fn verdicts_on(prompt: &str, refuted: &str, relation: &str) -> String
                 .as_array()
                 .unwrap()
                 .iter()
-                .filter(|&hint| new["takes_back"] == true && refutes(hint))
+                .filter(|&hint| new["takes_back"] == true && worded_so(hint))
                 .map(|hint| json!({"hint": hint, "relation": relation}))
                 .collect();
             json!({"ref": new["ref"], "verdicts": verdicts})
