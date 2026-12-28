@@ -3,8 +3,8 @@
 use rusqlite::{Connection, params};
 
 use super::rows::{
-    HOLDS, SEED_COLS, SEED_HOLDS, SEED_KEPT, SEED_PROCESSED, SEED_STANDS, SEED_VISIBLE, SEED_WAITS,
-    VISIBLE, query_seeds,
+    HOLDS, SEED_COLS, SEED_HOLDS, SEED_KEPT, SEED_PROCESSED, SEED_STANDS, SEED_UNREFUTED,
+    SEED_VISIBLE, SEED_WAITS, VISIBLE, query_seeds,
 };
 use super::seedbed::{Indexed, day_record, document_record};
 use super::visibility::Over;
@@ -24,8 +24,9 @@ impl Store {
     /// for the night's judge is left out. A record holds from its writing until its processing,
     /// or while a fact its processing wrote or repeated waits for the judge unless its evidence is
     /// a history item, within its valid interval and before its expiry; a record from a curated
-    /// document processed by `known_at` holds as a passage at any `valid_at`. A forgotten record is
-    /// left out. Private ones only with `include_private`; secrets never.
+    /// document processed by `known_at` holds as a passage at any `valid_at`, unless it gave facts
+    /// and all of them are refuted. A forgotten record is left out. Private ones only with
+    /// `include_private`; secrets never.
     ///
     /// # Errors
     ///
@@ -110,7 +111,8 @@ impl Store {
                AND ((f.seq IS NOT NULL AND {HOLDS} AND {VISIBLE} AND (?6 IS NULL OR f.entity = ?6)
                      AND {facts})
                  OR (?6 IS NULL AND {owner} AND s.seq IS NOT NULL AND {SEED_VISIBLE}
-                     AND {SEED_KEPT} AND ({SEED_HOLDS} OR ({SEED_PROCESSED} AND {document})
+                     AND {SEED_KEPT} AND ({SEED_HOLDS}
+                       OR ({SEED_PROCESSED} AND {document} AND {SEED_UNREFUTED})
                        OR ({SEED_STANDS} AND {day} AND {SEED_WAITS}))))
              ORDER BY rank, fact_fts.rowid LIMIT ?5",
             facts = view.facts,

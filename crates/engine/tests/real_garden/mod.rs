@@ -10,8 +10,10 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
 use paseka_engine::garden::Client;
+use paseka_engine::night::client;
 use paseka_engine::policy::Origin;
 use paseka_engine::tools::{Context, GardenPropose, GardenSearch, Interrupt, Registry};
+use paseka_engine::wire::c7;
 use serde_json::Value;
 
 use crate::fake_gateway::Scratch;
@@ -72,6 +74,53 @@ impl Garden {
         assert!(line.starts_with("paseka-garden ready /"), "{line:?}");
         Self(child)
     }
+}
+
+/// Hands `record` of the garden in `dir` to the night's path: the edge accepts its fact, and the
+/// judge finds that it supersedes the fact `old`, or gives no verdict; the id of the new fact.
+pub(crate) fn processed(dir: &Scratch, record: &str, old: Option<&str>) -> String {
+    let night = client::Garden::new(dir.path("garden.sock"));
+    let decided = night
+        .seedbed_done(&c7::SeedbedDoneRequest {
+            items: vec![c7::SeedbedDoneItem {
+                r#ref: record.into(),
+                candidates: None,
+            }],
+        })
+        .unwrap();
+    let fact = decided.items[0].outcomes[0].fact_id.clone().unwrap();
+    // A fact with nothing to compare it with enters at the take and is not listed.
+    let waiting = night
+        .reconcile_take(&c7::ReconcileTakeRequest {
+            limit: None,
+            after: None,
+            hint: None,
+        })
+        .unwrap()
+        .items;
+    if waiting.is_empty() {
+        assert_eq!(old, None, "{fact} has no hint");
+        return fact;
+    }
+    let verdicts = old.map(|hint| c7::ReconcileVerdict {
+        hint: hint.into(),
+        relation: c7::ReconcileRelation::Supersedes,
+        note: None,
+    });
+    let judged = night
+        .reconcile_done(&c7::ReconcileDoneRequest {
+            judge: "scripted".into(),
+            items: vec![c7::ReconcileJudged {
+                fact_id: fact.clone(),
+                verdicts: verdicts.into_iter().collect(),
+            }],
+            stats: None,
+        })
+        .unwrap();
+    for outcome in &judged.items[0].outcomes {
+        assert_eq!(outcome.applied, c7::ReconcileApplied::Superseded);
+    }
+    fact
 }
 
 impl Drop for Garden {

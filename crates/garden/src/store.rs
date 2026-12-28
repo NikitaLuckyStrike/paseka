@@ -15,7 +15,8 @@
 //! `seedbed`, never deleted, whose only change is setting `processed_at` and `outcome` once. A
 //! non-secret record is the row `-seq` of `fact_fts`, so one lexical query ranks records among
 //! facts; a record never gets a vector. After its processing a record from a curated document
-//! stays in that query as a passage (`document_record`). A record is forgotten while one of its
+//! stays in that query as a passage (`document_record`) unless every fact it gave is refuted
+//! (`rows::SEED_UNREFUTED`). A record is forgotten while one of its
 //! rows of `seed_marks` is not lifted, and the marks are never deleted; the facts a forgotten
 //! ref reaches wait in `forget_queue` until the night closes them with no new version and marks
 //! the row taken (ADR-0051 section 5).

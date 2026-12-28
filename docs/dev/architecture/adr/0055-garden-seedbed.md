@@ -3,7 +3,8 @@
 Status: accepted
 Date: 2026-11-22
 Affects: crates/garden, contract:C7
-Amended by: the amendment of 2026-12-13 below (passages of curated documents, C7 0.18.0).
+Amended by: the amendment of 2026-12-13 below (passages of curated documents, C7 0.18.0) and that of
+2026-12-28 (which refs name a document, and refuted passages).
 Amended by: ADR-0156 (section 2: no candidate is refused for looking like a secret), ADR-0078 and
 ADR-0096 (section 5: the night process and its judge exist), ADR-0178 (section 8: the binary's size
 limit).
@@ -459,9 +460,7 @@ The night lifts facts from a section of a curated document and drops the identif
 URL, a path, a phone, a sum, opening hours), so once the record was processed its exact text
 answered no request. A processed record now stays in the lexical query as a passage when it is
 not forgotten, not secret (a private one only with `private`, as section 3) and its candidate's
-`source_ref` names a curated document: one that starts with none of `archive:`, `c8:`, `seed:`,
-`msg:`, `chat:`, `import:`, `http:` and `https:` (`store::seedbed::document_record`, the one place of the
-rule). A conversation, the agent's session, the history archive, an import and an internet
+`source_ref` names a curated document (the amendment of 2026-12-28). A conversation, the agent's session, the history archive, an import and an internet
 page are no curated document: their facts carry them, and an internet answer keeps its expiry.
 
 A passage answers a request whose time is at or after its `processed_at`, at any valid time and
@@ -475,3 +474,30 @@ lexical side alone: an identifier is a lexical match, and no vector is written f
 Reasons: of the remedies the issue measured, a passage beside the facts keeps every identifier
 verbatim under the same `source_ref` with no change of the night's extraction, no schema change
 and one lexical query.
+
+## Amendment 2026-12-28: which refs name a document, and refuted passages
+
+A `source_ref` names a curated document when it is the path of a file, with or without a section
+after the first `#`. The first segment of the path, the whole of it without a `/`, holds no space,
+colon or backslash, and the file name has an extension of ASCII letters and digits that starts with a
+letter: `notes/clinic.md`, `notes/servers.md#Admin`, `notes/my clinic.md`. Free text about a message,
+one that mentions a file included, a ref with a scheme (`msg:`, `archive:`, `https:`), a path without
+an extension and a file name with a space outside any directory are none. The rule stays in
+`store::seedbed::document_record` alone.
+
+A passage is left out when its processing gave facts and all of them are refuted as known at the
+request's time (`store::rows::SEED_UNREFUTED`). The facts of a record are those of its `accepted` and
+`duplicate` proposals, one the owner settled later included.
+
+- A fact is refuted when it was closed with no version that carries it on, or when a correction cut
+  it: what is left of it ends before the end it was recorded with.
+- Its copies carry it on: those of a merge or a split of entities and of their undo, and of the undo
+  of a verdict. So does the fact that says the same text again (equal up to the case of ASCII letters
+  and the punctuation at the end), and the one the judge merged it into as a duplicate, while that one
+  is not refuted itself.
+- A fact that expired by its TTL or reached the `valid_to` it was recorded with is not refuted.
+- A record whose processing gave no fact stays a passage.
+
+The query reads this from `edge_proposal`, `facts` and `reconcile_judgement`; nothing is stored on the
+record, so the rule covers every record of an upgraded store, and an undone correction brings the
+passage back.

@@ -70,6 +70,70 @@ macro_rules! seed_waits {
     };
 }
 
+/// SQL for the id of the version that `$id` and every copy of it were first made of
+/// (`facts::copy_id`).
+#[rustfmt::skip]
+macro_rules! stem {
+    ($id:literal) => {
+        concat!("substr(", $id, ", 1, instr(", $id, " || '~', '~') - 1)")
+    };
+}
+
+/// SQL over the fact alias `v`: it is the version `w.stem` or a copy of it, both found by the key
+/// of `facts(id)`.
+macro_rules! of_stem {
+    () => {
+        "(v.id = w.stem OR (v.id > w.stem || '~' AND v.id < w.stem || char(127)))"
+    };
+}
+
+/// SQL over the processed seedbed record alias `s`, with `?1` = `valid_at` and `?2` = `known_at`:
+/// its processing gave no fact, or one of its facts is not refuted.
+///
+/// `answers` cuts the proposal ids out of `outcome`, since `edge_proposal` has no index on `seed`
+/// and SQLite is built without JSON functions. `said` holds the statements the record made, each
+/// with the end and the expiry it was recorded with: its facts, and the fact another statement
+/// gave way to without being refuted, which says the same text or is the one the judge merged it
+/// into. A statement stands while it or a copy (of a merge, a split, an undo or an expiry) is
+/// believed and ends where it was recorded to end, where its TTL ended it or after `valid_at`; the
+/// part a correction left ends earlier. One that expired before it started has no copy.
+#[rustfmt::skip]
+macro_rules! seed_unrefuted {
+    () => {
+        concat!(
+            "(WITH RECURSIVE
+            answers(rest) AS (
+                SELECT s.outcome
+                UNION ALL
+                SELECT substr(rest, instr(rest, '\"proposal_id\":\"p') + 16) FROM answers
+                WHERE instr(rest, '\"proposal_id\":\"p')
+            ),
+            said(stem, valid_to, expires_at) AS (
+                SELECT ", stem!("f.id"), ", f.valid_to, f.expires_at FROM answers a
+                CROSS JOIN edge_proposal p ON p.id = CAST(a.rest AS INTEGER)
+                CROSS JOIN facts f ON f.id = p.fact_id
+                WHERE p.seed = s.seq AND p.status IN ('accepted', 'duplicate')
+                UNION
+                SELECT ", stem!("g.id"), ", g.valid_to, g.expires_at FROM said w
+                CROSS JOIN facts v ON ", of_stem!(), "
+                CROSS JOIN facts g ON g.id = v.superseded_by
+                WHERE v.superseded_at <= ?2 AND ", stem!("g.id"), " <> w.stem
+                  AND (rtrim(lower(g.text), ' .!?;,…') = rtrim(lower(v.text), ' .!?;,…')
+                    OR EXISTS (SELECT 1 FROM reconcile_judgement j
+                        WHERE j.fact = v.id AND j.hint = g.id AND j.applied = 'merged'
+                          AND (j.undone_at IS NULL OR ?2 < j.undone_at)))
+            )
+            SELECT coalesce(max(EXISTS (SELECT 1 FROM facts v
+                WHERE ", of_stem!(), " AND v.recorded_at <= ?2
+                  AND CASE WHEN v.superseded_at IS NULL OR ?2 < v.superseded_at
+                    THEN v.valid_to IS w.valid_to OR v.valid_to = w.expires_at OR ?1 < v.valid_to
+                    ELSE v.superseded_by IS NULL
+                      AND v.expires_at <= min(v.valid_from, v.superseded_at) END)), 1)
+            FROM said w)"
+        )
+    };
+}
+
 /// Visibility filter over alias `$a` with `?3` = `include_private`; secrets never pass.
 #[rustfmt::skip]
 macro_rules! visible {
@@ -95,6 +159,10 @@ pub(super) const SEED_STANDS: &str = stands!("s", "written_at");
 /// A processed seedbed record over alias `s` whose fact, written or repeated by it, waits for the
 /// night's judge.
 pub(super) const SEED_WAITS: &str = seed_waits!();
+
+/// A processed seedbed record over alias `s` whose processing gave no fact, or one not refuted at
+/// `?1` = `valid_at` as known at `?2` = `known_at`.
+pub(super) const SEED_UNREFUTED: &str = seed_unrefuted!();
 
 pub(super) const VISIBLE: &str = visible!("f");
 
