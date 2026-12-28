@@ -8,6 +8,7 @@ mod fake_gateway;
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -15,8 +16,8 @@ use fake_gateway::{Scratch, dead};
 use paseka_contracts::generated::c4g;
 use paseka_engine::tools::redact::Redactor;
 use paseka_engine::tools::{
-    Context, DEDUP_STATUS_MESSAGE, Interrupt, KILL_GRACE, MAX_CONTENT_CHARS, MAX_LINE_LENGTH,
-    MAX_LINES, MAX_OUTPUT_CHARS, MAX_READ_CHARS, MAX_SCAN_BYTES, MAX_TIMEOUT_SECS,
+    Context, DEDUP_STATUS_MESSAGE, Interrupt, KILL_GRACE, MAX_CONTENT_CHARS, MAX_HELD_ENTRIES,
+    MAX_LINE_LENGTH, MAX_LINES, MAX_OUTPUT_CHARS, MAX_READ_CHARS, MAX_SCAN_BYTES, MAX_TIMEOUT_SECS,
     MAX_TOOL_ERROR_CHARS, Output, Registry, SPILL_CAP_CHARS, Tool, sanitize_tool_error, tool_error,
 };
 use serde_json::{Map, Value, json};
@@ -851,6 +852,67 @@ fn terminal_exit_zero_of_other_shapes_and_read_only_heads_gets_no_hint() {
 }
 
 #[test]
+fn terminal_issue_list_without_the_texts_tells_how_to_read_all_in_one_call() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = Scratch::new();
+    let bin = dir.path("bin");
+    fs::create_dir(&bin).unwrap();
+    let gh = bin.join("gh");
+    fs::write(
+        &gh,
+        "#!/bin/sh\ncase \"$*\" in *closed*) ;; *) echo '137\tOPEN\tPrinted invoices look broken';; esac\n",
+    )
+    .unwrap();
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("export PATH={}:$PATH", bin.display());
+    let hint = |command: &str| {
+        let (code, hint) = hinted(&dir.0, &format!("{path}; {command}"));
+        assert_eq!(code, 0, "{command}");
+        hint
+    };
+    for (command, missing) in [
+        ("gh issue list -R o/r", "no texts or comments of"),
+        (
+            "gh issue -R o/r list --state open",
+            "no texts or comments of",
+        ),
+        (
+            "gh --repo o/r issue ls | head -50",
+            "no texts or comments of",
+        ),
+        (
+            "cd / && GH_PAGER= gh issue list --repo=o/r --json number,title",
+            "no texts or comments of",
+        ),
+        (
+            "gh issue list -R o/r --json number,title,body",
+            "no comments of",
+        ),
+    ] {
+        let hint = hint(command).unwrap_or_else(|| panic!("{command}: no hint"));
+        for part in [
+            missing,
+            "--limit <N> --json number,title,body,comments",
+            "without it gh stops at 30",
+            "at most 100 comments",
+        ] {
+            assert!(hint.contains(part), "{command}: {hint}");
+        }
+    }
+    for command in [
+        "gh issue list -R o/r --limit 99 --json number,title,body,comments",
+        "gh issue list -R o/r --state closed",
+        "gh issue list --help",
+        "gh issue view 137 -R o/r",
+        "for n in $(gh issue list -R o/r | cut -f1); do gh issue view $n -R o/r; done",
+        "gh pr list -R o/r",
+        "echo gh issue list",
+    ] {
+        assert_eq!(hint(command), None, "{command}");
+    }
+}
+
+#[test]
 fn terminal_timeout_sends_sigterm_to_the_group_first() {
     let dir = Scratch::new();
     let started = Instant::now();
@@ -1207,6 +1269,50 @@ fn read_file_suggests_similar_files_when_not_found() {
             "{path}"
         );
     }
+}
+
+/// A PDF of two pages, the first with a line of text in two columns and the second with a line
+/// drawn and no text.
+const TWO_PAGE_PDF: &str = "%PDF-1.4
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 5 0 R \
+/Resources << /Font << /F 6 0 R >> >> >> endobj
+4 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 7 0 R >> endobj
+5 0 obj << /Length 74 >> stream
+BT /F 12 Tf 72 720 Td (Total due) Tj 200 0 Td (84.20 EUR by 14 March) Tj ET  
+endstream endobj
+6 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj
+7 0 obj << /Length 19 >> stream
+0 0 m 100 100 l S  
+endstream endobj
+trailer << /Root 1 0 R >>
+";
+
+/// With the real `pdftotext`, which CI job `test` installs; skipped where it is missing.
+#[test]
+fn read_file_reads_the_text_layer_of_a_pdf_with_the_installed_pdftotext() {
+    if Command::new("pdftotext").arg("-v").output().is_err() {
+        eprintln!("skipped: no pdftotext on PATH (package poppler-utils)");
+        return;
+    }
+    let dir = Scratch::new();
+    fs::write(dir.path("bill.pdf"), TWO_PAGE_PDF).unwrap();
+    let out = run(&dir.0, "read_file", json!({"path": "bill.pdf"}));
+    assert!(!out.is_error, "{out:?}");
+    let body = body(&out);
+    let content = body["content"].as_str().unwrap();
+    let words: Vec<&str> = content.split_whitespace().collect();
+    assert_eq!(
+        words.join(" "),
+        "1|--- page 1 --- 2|Total due 84.20 EUR by 14 March 3|--- page 2 --- 4|(no text on this \
+         page) 5|"
+    );
+    let coverage = body["_coverage"].as_str().unwrap();
+    assert!(
+        coverage.contains("1 of 2 pages have little or no text: 2."),
+        "{coverage}"
+    );
 }
 
 #[test]
@@ -2911,9 +3017,79 @@ fn search_files_stops_at_the_byte_scan_limit() {
         body,
         json!({"total_count": 1, "matches": [
             {"path": "./a.txt", "line": 1, "content": "hit"},
-        ], "truncated": true, "limit_reason": "scan_limit"})
+        ], "truncated": true, "limit_reason": "scan_limit", "_incomplete": "NOT EVERYTHING WAS \
+           SEARCHED: the search goes in name order and stopped at ./b.txt, since it read 32 MiB of \
+           file content, the most one call reads. What comes from there on was not searched, so a \
+           match may still be there. Search the subdirectories one by one with `path`, or read \
+           fewer files with a `file_glob` such as '*.md'. A file larger than that is for terminal: \
+           `grep -nE <pattern> <file>`."})
     );
-    assert!(hint.is_some());
+    assert_eq!(hint, None, "no higher offset has more");
+    // More matches than the page shows: here a higher offset does have more.
+    tree(&dir, &[("a.txt", "hit\nhit\n")]);
+    let input = json!({"pattern": "hit", "limit": 1, "context": 1});
+    let (body, hint) = search(&dir.0, input);
+    assert_eq!(body["total_count"], 2);
+    assert!(body["_incomplete"].is_string(), "{body}");
+    assert!(hint.is_some_and(|hint| hint.contains("Use offset=1")));
+}
+
+/// `count` small files in directories of 250 under `dir/notes`, and `late.txt` after them all.
+fn many_files(dir: &Scratch, count: usize) {
+    for n in 0..count {
+        let folder = dir.path(&format!("notes/{:03}", n / 250));
+        if n % 250 == 0 {
+            fs::create_dir_all(&folder).unwrap();
+        }
+        fs::write(folder.join(format!("{n:05}.txt")), "nothing\n").unwrap();
+    }
+    tree(dir, &[("notes/zzz/late.txt", "the needle\n")]);
+}
+
+#[test]
+fn search_files_finds_the_last_of_more_than_20000_files_in_one_call() {
+    let dir = Scratch::new();
+    many_files(&dir, 20_500);
+    let (body, _) = search(&dir.0, json!({"pattern": "needle"}));
+    assert_eq!(
+        body,
+        json!({"total_count": 1, "matches": [
+            {"path": "./notes/zzz/late.txt", "line": 1, "content": "the needle"},
+        ]})
+    );
+    let (body, _) = search(&dir.0, json!({"pattern": "late*", "target": "files"}));
+    assert_eq!(
+        body,
+        json!({"total_count": 1, "files": ["./notes/zzz/late.txt"]})
+    );
+}
+
+#[test]
+fn search_files_names_the_directory_it_could_not_search_and_how_to_go_on() {
+    let dir = Scratch::new();
+    tree(&dir, &[("a.txt", "x\n"), ("z.txt", "needle\n")]);
+    fs::create_dir(dir.path("flat")).unwrap();
+    for n in 0..=MAX_HELD_ENTRIES {
+        fs::write(dir.path(&format!("flat/{n}")), "").unwrap();
+    }
+    for (input, command) in [
+        (json!({"pattern": "needle"}), "`grep -rnE <pattern> <dir>`"),
+        (
+            json!({"pattern": "z.txt", "target": "files"}),
+            "`find <dir> -name <glob>`",
+        ),
+    ] {
+        let (body, hint) = search(&dir.0, input);
+        assert_eq!(body["total_count"], 0);
+        assert_eq!(body["limit_reason"], "scan_limit");
+        let note = body["_incomplete"].as_str().unwrap();
+        for part in ["NOT EVERYTHING WAS SEARCHED", "stopped at ./flat,", command] {
+            assert!(note.contains(part), "{note}");
+        }
+        assert_eq!(hint, None);
+    }
+    let (body, _) = search(&dir.0, json!({"pattern": "needle", "path": "z.txt"}));
+    assert_eq!(body["total_count"], 1);
 }
 
 #[test]

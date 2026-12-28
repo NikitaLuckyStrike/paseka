@@ -97,10 +97,10 @@ bounds what a night reads and changes nothing else. The template of a new instal
    present; the report counts those in `ended`.
    The prompt `QUEUE_SYSTEM` adds two marks to ADR-0078's candidates: `about: moment`, a passing state, screened before the
    garden like `assistant`, and `retold`, a fact from a retelling, proposed with `source_kind`
-   `agent`; so is every fact of a group the label calls a retelling. A fact of a line whose `who` is
-   `assistant` is proposed as `agent` too, without counting as retold or meeting the stricter
-   `matters` of section 8; for what the owner confirmed the prompt asks for the owner's confirming
-   line, whose fact stays `raw`.
+   `agent`; so is every fact of a group the label calls a retelling. A fact of a line whose author
+   (`who`, or the one a line of a chat export names) is `assistant` is proposed as `agent` too,
+   without counting as retold or meeting the stricter `matters` of section 8; for what the owner
+   confirmed the prompt asks for the owner's confirming line, whose fact stays `raw`.
 6. **The rest is a queue.** The run writes `queue.json` (every group by rank with its counts,
    label, score, quota and spend), `queue-units.tsv` (every unit left, in the order a later night
    takes it), `entries.tsv` (what became of every entry: sent, partial, pending, failed or its
@@ -233,13 +233,14 @@ bounds what a night reads and changes nothing else. The template of a new instal
      owner. A person's preference or state older than the two years of ADR-0199 with no end given ends two years
      after it was stated (the garden keeps it as history), and its confidence halves every three
      years of age, not below the edge's 0.6. A person gets a card (an entity in the garden) at
-     once when a first-hand fact of `matters` 3 marks them `close` (the model marked 97 of 98
-     people close on any fact), else when `night.person_min_facts` facts about them gathered (C9 0.35.0,
-     default 3); until then their facts wait in `people.json` of the state directory, a repeat
-     in nearly the same words with the same identifiers once (60% of the word stems and at least four
-     in common), and every run counts them again at its end. The ledger keeps each
-     person's proposed facts by type: the dossier's split. Duplicates and changes within a
-     dossier then go to the judge like any other entity's.
+     once when a first-hand fact of `matters` 3, one not proposed as `agent`, marks them `close`
+     (the model marked 97 of 98 people close on any fact), else when `night.person_min_facts` facts
+     about them gathered (C9 0.35.0, default 3); until then their facts wait in `people.json` of the
+     state directory, a repeat in nearly the same words with the same identifiers once (60% of the
+     word stems and at least four in common), kept from the source that ranks highest in the
+     garden's order, the first of equal ones, and every run counts them again at its end. The ledger
+     keeps each person's proposed facts by type: the dossier's split. Duplicates and changes within
+     a dossier then go to the judge like any other entity's.
    - *The owner's changing state.* A fact about the owner is lasting or a changing state by the
      words of its `attribute` (ADR-0199 section 4); where they do not tell, the type `preference`
      or `state` makes it a changing state. Any other fact is proposed as it is. A changing state is dated by its statement, not by

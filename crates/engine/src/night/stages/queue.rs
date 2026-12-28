@@ -43,7 +43,7 @@ use crate::night::spend::estimate_tokens;
 use crate::night::state::{Cursor, Source};
 use crate::wire::c4g::StopReason;
 use crate::wire::c7::{
-    EntityKind, PersonIdentifier, ProposalStatus, ProposeRequest, SeedbedDoneItem,
+    EntityKind, PersonIdentifier, ProposalStatus, ProposeRequest, SeedbedDoneItem, SourceKind,
 };
 use crate::wire::c10::{ForestLink, ForestPutRequest, ListRequest, Listed, Producer, ReadRequest};
 use crate::zone;
@@ -1015,7 +1015,9 @@ impl Night<'_> {
                         .get(&people::key(&candidate.entity))
                         .is_some_and(|p| p.card);
                     // Only a first-hand fact that matters most gives a card at once.
-                    let close = candidate.close && !retold && candidate.matters.unwrap_or(3) >= 3;
+                    let close = candidate.close
+                        && request.source_kind != Some(SourceKind::Agent)
+                        && candidate.matters.unwrap_or(3) >= 3;
                     match self.people.admit(&candidate.entity, topic, close, request) {
                         people::Admitted::Propose(requests) => {
                             if !had_card {
@@ -1188,6 +1190,7 @@ impl Night<'_> {
                     seq: entry.seq,
                     id: entry.id.clone(),
                     who: entry.who.clone().unwrap_or_default(),
+                    named: false,
                     at: entry.at,
                     saved: None,
                     text: render::cut(&entry.text, chars, entry.text_truncated == Some(true)),
@@ -1973,7 +1976,7 @@ fn transcript_marked(
             let stamp = zone::rfc3339_f64(at);
             format!(" {} {}", &stamp[..10], &stamp[11..16])
         });
-        let who = if m.who.is_empty() {
+        let who = if m.named || m.who.is_empty() {
             String::new()
         } else {
             format!(" {}:", m.who)
@@ -1997,10 +2000,11 @@ fn transcript_marked(
 /// [`undated_from`], else not at all, and a block without one is only known to be written by then.
 #[cold]
 fn lines_of(text: &str, seq: u64, id: &str, at: Option<f64>, name: &str) -> Vec<Message> {
-    let message = |who: &str, at: Option<f64>, saved: Option<f64>, text| Message {
+    let message = |who: &str, named, at: Option<f64>, saved: Option<f64>, text| Message {
         seq,
         id: id.to_owned(),
         who: who.to_owned(),
+        named,
         at,
         saved: saved.filter(|_| at.is_none()),
         text,
@@ -2009,7 +2013,7 @@ fn lines_of(text: &str, seq: u64, id: &str, at: Option<f64>, name: &str) -> Vec<
         let undated = undated_from(name, &lines);
         return lines
             .into_iter()
-            .map(|line| message("", line.at.or(undated), None, line.text))
+            .map(|line| message(&line.who, true, line.at.or(undated), None, line.text))
             .collect();
     }
     let who = name.rsplit('/').next().unwrap_or(name);
@@ -2017,7 +2021,7 @@ fn lines_of(text: &str, seq: u64, id: &str, at: Option<f64>, name: &str) -> Vec<
     let mut block = String::new();
     let mut flush = |block: &mut String, date| {
         if !block.trim().is_empty() {
-            out.push(message(who, date, at, block.trim().to_owned()));
+            out.push(message(who, false, date, at, block.trim().to_owned()));
         }
         block.clear();
     };
@@ -2360,6 +2364,7 @@ mod tests {
             seq: n,
             id: "i".to_owned(),
             who: "user".to_owned(),
+            named: false,
             at: None,
             saved: None,
             text: text.to_owned(),

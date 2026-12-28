@@ -1288,7 +1288,6 @@ fn journaled(
             compressor: &mut compressor,
             window,
             clock: &unix_now,
-            detached: detach.map(Detach::detached),
         }),
         context: context.as_deref(),
         images: paseka_engine::images::blocks(&run.images, 0),
@@ -1376,7 +1375,9 @@ fn idle_compaction(
     let live = journal.messages(session)?;
     drop(journal);
     match compressor.compress(&live, window, unix_now(), interrupt) {
-        Some(Compression::Compacted { messages, .. }) => Ok(Some(messages)),
+        Some(Compression::Compacted { messages, .. } | Compression::Pruned { messages }) => {
+            Ok(Some(messages))
+        }
         Some(Compression::Aborted { reason }) => Err(format!(
             "the summary turn failed: {}",
             reason.as_deref().unwrap_or("cooling down after a failure")

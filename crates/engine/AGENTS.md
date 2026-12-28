@@ -30,8 +30,9 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   unasked; with `list: questions` C7 `card_question`, with `list: people` C7 `who_question`) and
   `garden_answer` (by `question` C7 `card_answer`, by `people` C7 `who_answer`, by `undo` C7
   `who_undo`; the owner's own turns only). The source of a proposed fact follows who stated it:
-  `garden_propose` sends `owner` only for `author` `owner` in a top-level owner turn, else `agent`
-  (ADR-0077 section 4). `tests/garden.rs` runs them on the fake and once on a real `paseka-garden serve`.
+  in a top-level owner turn `garden_propose` sends `owner` for `author` `owner` and `raw` for
+  `document`, else and in any other turn `agent` (ADR-0077 section 4). `tests/garden.rs` runs them
+  on the fake and once on a real `paseka-garden serve`.
 - The one test of a real gateway is `tests/qb_contract.rs`: qb's binary at the pin, on fake vendors,
   ignored in the ordinary run and run by the CI job `qb-contract` (ADR-0038 section 6).
 - MCP servers are reached only on loopback over the `gateway.rs` reader (ADR-0015, ADR-0026);
@@ -45,7 +46,7 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   one place that decides who may ask for urgent work: a tool call whose arguments set `urgent` to
   `true`, such as `hive_create`'s, is refused unless the turn is `Origin::TopLevelOwner`. An
   owner-designed addition, not a port.
-- The policy `wide-walk` (`src/policy/wide_walk.rs`, ADR-0016 section 16), always in the chain,
+- The policy `wide-walk` (`src/policy/wide_walk.rs`, ADR-0016 section 17), always in the chain,
   refuses a `terminal` command that walks the root, `/home` or a whole home folder (`find`, `du`,
   `grep -r`, `ls -R`, `tree`, `fd`, `rg`, also behind `sudo`, `timeout`, `ssh` or `sh -c`) and says
   how to narrow it; the comment `# whole-tree` in the command lets it run. It is a hint about time,
@@ -128,7 +129,10 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   outsider is dropped before `propose` and counted, and one about the owner is proposed on entity
   `owner` as a person (ADR-0078 section 3). `stages::history_proposal` alone decides the source of a
   fact of stage c: `agent` for a retold one or one of a line whose `who` is `assistant`, else `raw`;
-  only a retold one counts in `retold` and meets the stricter `matters`.
+  only a retold one counts in `retold` and meets the stricter `matters`. A line of a chat export
+  has its author in `who` too, beside the text that names them (`Message::named`). In the ledger of
+  people (`night/people.rs`) a fact takes the place of a held one it repeats only from a source of
+  a higher rank, and an `agent` fact gives nobody a card at once.
   A call of stages a, c and g starts only under the run's budget (`night/budget.rs`, ADR-0078 section
   6): `night.max_usd` when set, else `night.weekly_share` of the weekly limit of the route's
   subscriptions (`src/weekly_limit.rs`, its last estimates in `weekly-limits.json` of

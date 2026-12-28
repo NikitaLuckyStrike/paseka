@@ -40,7 +40,8 @@ use crate::gateway::CancelHandle;
 use super::redact::{Flags, Redactor};
 use super::stash::{self, Bound};
 use super::{
-    Args, Context, Detached, Output, TERMINAL, Tool, json_object, json_str, object_schema,
+    Args, Context, Detached, Output, TERMINAL, Tool, arg_with, integer_arg, json_object, json_str,
+    object_schema, text_arg,
 };
 use super::{
     is_py_space, py_strip, python_os_error, resolve, thousands, type_name, write_exclusive,
@@ -314,27 +315,23 @@ impl Tool for Terminal {
             description: DESCRIPTION.into(),
             input_schema: object_schema(
                 json!({
-                    "command": {
-                        "type": "string",
-                        "description": "The command to execute on the VM"
-                    },
-                    "timeout": {
-                        "type": "integer",
-                        "description": format!(
+                    "command": text_arg("The command to execute on the VM"),
+                    "timeout": arg_with(
+                        integer_arg(&format!(
                             "Max seconds the command may run (default: {DEFAULT_TIMEOUT_SECS}, max: \
                              {MAX_TIMEOUT_SECS}). Returns INSTANTLY when command finishes \u{2014} set \
                              high for long tasks, you won't wait unnecessarily. A timeout above \
                              {MAX_TIMEOUT_SECS}s is rejected. In an owner turn the owner call budget \
                              still bounds the wait: past it the command goes on as a background \
                              job until this timeout."
-                        ),
-                        "minimum": 1
-                    },
-                    "workdir": {
-                        "type": "string",
-                        "description": "Working directory for this command (absolute path). \
-                                        Defaults to the session working directory."
-                    }
+                        )),
+                        "minimum",
+                        1.into()
+                    ),
+                    "workdir": text_arg(
+                        "Working directory for this command (absolute path). \
+                         Defaults to the session working directory."
+                    )
                 }),
                 &["command"],
             ),
@@ -542,7 +539,8 @@ impl Finished {
         }
         let exit_note = exit_note::interpret(command, self.exit_code);
         let hint = match (self.exit_code, &exit_note) {
-            (0, _) => hints::masked_success(command, &output),
+            (0, _) => hints::masked_success(command, &output)
+                .or_else(|| hints::issue_texts(command, &output)),
             (_, None) => hints::failure(self.exit_code, &output),
             (_, Some(_)) => None,
         };

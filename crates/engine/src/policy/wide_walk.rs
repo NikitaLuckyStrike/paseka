@@ -1,5 +1,5 @@
 //! `wide-walk`: a `terminal` command that walks a whole home folder or the whole disk is refused
-//! with the way to narrow it (ADR-0016 section 16).
+//! with the way to narrow it (ADR-0016 section 17).
 //!
 //! `find`, `du`, `tree`, `ls -R`, `fd`, `rg` and a recursive `grep` read every folder below their
 //! path. On `/`, `/home` or a home folder that takes minutes and what is looked for is nearly
