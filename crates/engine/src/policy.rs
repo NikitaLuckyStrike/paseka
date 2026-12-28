@@ -8,6 +8,7 @@ mod owner_urgent;
 mod state_db_guard;
 mod tool_guardrails;
 mod turn_reminder;
+mod turn_result;
 mod wide_walk;
 
 use std::path::Path;
@@ -25,6 +26,7 @@ pub use owner_urgent::OwnerUrgent;
 pub use state_db_guard::{InvalidDbPath, StateDbGuard};
 pub use tool_guardrails::{GuardrailConfig, IDEMPOTENT_TOOLS, MUTATING_TOOLS, ToolGuardrails};
 pub use turn_reminder::TurnReminder;
+pub use turn_result::TurnResult;
 pub use wide_walk::{MARK as WIDE_WALK_MARK, WideWalk};
 
 /// Who wrote the input of a turn.

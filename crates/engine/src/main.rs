@@ -37,7 +37,7 @@ use paseka_engine::owner_turn::{self, TurnRun};
 use paseka_engine::policy::{
     Chain, Classifier, DEFAULT_TIMEOUT, GuardrailConfig, Hardline, INSTRUCTION_FIELDS, NOTE_FIELDS,
     NoAskGuard, Origin, OwnerUrgent, Policy, Sender, StateDbGuard, TextTemplate, ToolGuardrails,
-    TurnReminder, WideWalk,
+    TurnReminder, TurnResult, WideWalk,
 };
 use paseka_engine::prompt::core::Core;
 use paseka_engine::prompt::garden::{self as garden_prompt, CoreProfile, DEFAULT_CORE_CHAR_LIMIT};
@@ -1760,6 +1760,7 @@ fn policies(
     policies.push(Box::new(guard));
     policies.push(Box::new(WideWalk::new(env("HOME").map(PathBuf::from))));
     policies.push(Box::new(OwnerUrgent::default()));
+    policies.push(Box::new(TurnResult::default()));
     let reminder = config::TURN_REMINDER_FILE;
     if let Some(text) = config.file_text(reminder, &env)? {
         policies.push(Box::new(TurnReminder::new(text)));
