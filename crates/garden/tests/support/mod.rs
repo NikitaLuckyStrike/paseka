@@ -591,7 +591,8 @@ pub(crate) fn hits(
         .collect()
 }
 
-/// Proposes `c` at `now`, which repeats a current fact.
+/// Proposes `c` at `now`, which repeats a current fact; an equal candidate proposed before would be
+/// a retried call, which writes nothing.
 pub(crate) fn repeat(g: &mut Garden, c: &c7::ProposeRequest, now: i64) {
     let outcome = &bulk_import(g, std::slice::from_ref(c), now)[0];
     assert_eq!(outcome.status, c7::ProposalStatus::Duplicate, "{outcome:?}");

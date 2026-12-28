@@ -75,8 +75,10 @@ fn a_guess_agents_retell_is_never_the_owners() {
 #[test]
 fn agents_that_read_one_archive_item_are_one_observation() {
     let mut g = lexical_garden(&[], &[]);
-    let_in(&mut g, &said_by(Agent, "archive:7", DOG), T0);
-    repeat(&mut g, &said_by(Agent, "archive:7", DOG), T0 + 2 * DAY);
+    let read = said_by(Agent, "archive:7", DOG);
+    let_in(&mut g, &read, T0);
+    let later = T0 + 2 * DAY;
+    repeat(&mut g, &observed(read, later), later);
     let other = accept(&mut g, &said_by(Agent, "archive:7", DOG_TOO), T0 + 3 * DAY);
     merged(&mut g, &other, T0 + 3 * DAY + 1);
     assert_eq!(
@@ -93,14 +95,14 @@ fn a_message_of_the_owner_counts_once_a_day() {
     let said = said_by(Owner, "msg:1", DOG);
     let_in(&mut g, &said, T0);
     assert_eq!(stated(&mut g, DOG, T0 + 1), by_kind(Owner, [1, 0, 0, 0]));
-    repeat(&mut g, &said, T0 + HOUR);
+    repeat(&mut g, &observed(said.clone(), T0 + HOUR), T0 + HOUR);
     let other = accept(&mut g, &said_by(Owner, "msg:1", DOG_TOO), T0 + 2 * HOUR);
     merged(&mut g, &other, T0 + 2 * HOUR + 1);
     assert_eq!(
         stated(&mut g, DOG, T0 + 3 * HOUR),
         by_kind(Owner, [1, 0, 0, 0])
     );
-    repeat(&mut g, &said, T0 + DAY);
+    repeat(&mut g, &observed(said, T0 + DAY), T0 + DAY);
     assert_eq!(
         stated(&mut g, DOG, T0 + 2 * DAY),
         by_kind(Owner, [2, 0, 0, 0])
