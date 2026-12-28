@@ -2,8 +2,8 @@
 //! garden's C7 `search`, the forest's C10 `forest_search` (ADR-0079), the history index, then the
 //! archive's C10 `search`, which it asks only when the earlier tiers find nothing; a forest
 //! record that compresses a forgotten dialogue message is left out, an archive hit loses its
-//! forgotten dialogue entries, and every archive hit it returns is lifted into the garden's
-//! seedbed through C7 `propose`.
+//! forgotten dialogue entries and shows the author of each other one, and every archive hit it
+//! returns is lifted into the garden's seedbed through C7 `propose`.
 
 use std::path::PathBuf;
 
@@ -17,6 +17,7 @@ use super::{
 };
 use crate::journal::search::{Hit, Search, Sort};
 use crate::journal::{Journal, Turn};
+use crate::night::inventory;
 use crate::zone::rfc3339_f64;
 use crate::{archive, garden};
 
@@ -257,7 +258,7 @@ impl ArchiveSearch {
             limit: Some(query.limit),
         };
         let found = archive.search(&request).map_err(|e| archive_failure(&e))?;
-        Ok((unforgotten(journal, found.hits)?, found.synced))
+        Ok((kept(journal, found.hits, query.who)?, found.synced))
     }
 
     /// The seedbed ref of each of `hits` lifted, in order, and the line naming how many were not
@@ -292,12 +293,17 @@ impl ArchiveSearch {
     }
 }
 
-/// The seedbed ref of `hit` proposed as a raw record, or why the garden refused it; the outer
-/// error when the call itself failed.
+/// The seedbed ref of `hit`, one of [`kept`], proposed as the agent's when every entry of it is by
+/// the assistant or an event, else as raw material, or why the garden refused it; the outer error
+/// when the call itself failed.
 fn lift_one(garden: &garden::Client, hit: &c10::Hit) -> Result<Result<String, String>, String> {
     let Some(text) = &hit.text else {
         return Ok(Err("has no text in the archive's answer".into()));
     };
+    let by_agent = hit
+        .entries
+        .iter()
+        .all(|e| e.who.as_deref().is_some_and(inventory::agent_role));
     let request = c7::ProposeRequest {
         fact: text.clone(),
         entity: None,
@@ -307,7 +313,11 @@ fn lift_one(garden: &garden::Client, hit: &c10::Hit) -> Result<Result<String, St
         domain: None,
         attribute: None,
         valid_to: None,
-        source_kind: Some(c7::SourceKind::Raw),
+        source_kind: Some(if by_agent {
+            c7::SourceKind::Agent
+        } else {
+            c7::SourceKind::Raw
+        }),
         observed_at: hit
             .entries
             .iter()
@@ -438,15 +448,30 @@ impl super::Tool for ArchiveRead {
     }
 }
 
-/// `hits` without their forgotten dialogue entries, a hit left with none dropped.
-fn unforgotten(journal: &Journal, hits: Vec<c10::Hit>) -> Result<Vec<c10::Hit>, String> {
+/// `hits` with [`inventory::author`] as the `who` of each entry, without the forgotten dialogue
+/// entries and, when the search `asked` for an author, the events it found stored as the owner's;
+/// a hit left with no entry is dropped.
+fn kept(
+    journal: &Journal,
+    hits: Vec<c10::Hit>,
+    asked: Option<&str>,
+) -> Result<Vec<c10::Hit>, String> {
     let mut kept = Vec::with_capacity(hits.len());
     for mut hit in hits {
         let mut entries = Vec::with_capacity(hit.entries.len());
-        for entry in hit.entries {
-            if !forgotten(journal, &entry.source, &entry.external_id)? {
-                entries.push(entry);
+        for mut entry in hit.entries {
+            let stored = entry.who.as_deref();
+            let author = hit
+                .text
+                .as_deref()
+                .map_or(stored, |text| inventory::author(stored, text));
+            // The archive filters by the stored name.
+            let mismatched = asked.is_some() && author != stored;
+            if mismatched || forgotten(journal, &entry.source, &entry.external_id)? {
+                continue;
             }
+            entry.who = author.map(str::to_owned);
+            entries.push(entry);
         }
         if !entries.is_empty() {
             hit.entries = entries;
