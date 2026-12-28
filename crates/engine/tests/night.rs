@@ -3168,9 +3168,10 @@ fn a_conclusion_the_assistant_repeats_in_owner_turns_stays_one_fact_of_the_agent
         "Ada Example would rather take trains than planes.",
         "Ada Example likes trains more than planes.",
     ];
-    for (merged, fact) in [0, 1, 1].into_iter().zip(wordings) {
+    let turns = [("msg:1", 0), ("msg:2", 1), ("msg:3", 1)];
+    for ((message, merged), fact) in turns.into_iter().zip(wordings) {
         let input = json!({"fact": fact, "entity": "Ada Example",
-            "source_ref": "owner message", "author": "assistant"});
+            "source_ref": message, "author": "assistant"});
         let seeded = owner_turn_call(&rig.dir, "garden_propose", input);
         assert_eq!(seeded["status"], "seeded");
         let (stop, totals, _) = rig.run(&settings, &[Stage::Seedbed, Stage::Judge], None);
