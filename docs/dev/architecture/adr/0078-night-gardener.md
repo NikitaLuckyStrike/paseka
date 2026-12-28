@@ -69,7 +69,7 @@ Records with `secret_ref` or `pin` go to `seedbed_done` without candidates: the 
 own candidate, and no model sees a secret pointer or changes the owner's pin. The rest go in
 batches of `night.seed_batch` records (default 20, see the amendment), cut earlier when the estimated prompt passes
 `night.max_prompt_tokens`, one model call per batch. The answer names every record of the batch
-once with its candidates (empty: the record is dropped as noise or a duplicate). Each candidate
+once with its candidates, or with an empty list and the reason in `none` (section 3). Each candidate
 keeps the record's `source_ref`, `source_kind`, `observed_at` and `private`, so its provenance is
 the record's evidence (ADR-0055 section 6); the model gives entity, kind, attribute, fact, valid
 time, TTL kind and confidence. `seedbed_done` with those candidates lets the edge decide: low
@@ -146,8 +146,8 @@ alias of the example config), with `night.max_tokens` output tokens (default 8,1
 cache mode, within `night.timeout` seconds (default 600). The system prompt fixes a strict JSON
 answer: an object with exactly the keys of its stage, candidates with exactly `entity`, `kind`,
 `fact`, `about` and the optional `attribute`, `valid_from`, `valid_to` (dates `YYYY-MM-DD`, a date
-before 1970 proposed as a negative Unix time, C7 0.22.0), `ttl_kind`, `confidence` and, in stage c,
-`message`. A code fence around the object is accepted. The answer is malformed when it is no JSON
+before 1970 proposed as a negative Unix time, C7 0.22.0), `ttl_kind`, `confidence`, `takes_back` and,
+in stage c, `message`. A code fence around the object is accepted. The answer is malformed when it is no JSON
 object, has another top-level key, lacks its summary, gives `records` or `candidates` that is not a
 list, names a record ref that is missing, unknown or repeated, or stops at `max_tokens`. A
 candidate that breaks its own schema (another key, a wrong type, a missing required key, an unknown
@@ -163,6 +163,26 @@ extended by one line that names the parse error and asks for an answer in the sc
 once, section 2); a second malformed answer leaves the batch or the call's units as they are: its records stay unprocessed, its
 units stay in the queue for the next night, and the run goes on with the next. No record is marked
 done without an outcome.
+
+`takes_back: true` says that the record or line takes a statement back: something held true or said
+before is not so, was not said or was a guess. Such a record is never an empty list; its entity is
+the one the refuted statement is about, its fact never claims the opposite, and what the record keeps
+of the statement is a candidate of its own. The night proposes a marked candidate with C7
+`takes_back` and without the model's attribute, dates and TTL kind, and never ages it: an attribute
+would keep it from the judge, and an end would let the refuted fact hold again after it. In stage a
+its text is the record's own, cut as any fact, so no wording of the model turns it into the opposite
+claim. What becomes of the refuted fact is the judge's verdict (ADR-0096 section 2). The `total` line
+counts the marked candidates in `takes_back`.
+
+An empty list of stage a names its reason in the record's key `none`: `greeting`, `remark`,
+`question`, `errand`, `repeat` or `secret`. A record of source `owner` whose list is empty without
+one of these words, or whose candidates all broke their schema, is asked about once more, alone,
+after the rest of its batch is done. When that gives neither a candidate nor a reason, the record's
+own words go to the edge with confidence 0, on the record's entity or else the owner's, and wait in
+the digest. When the budget does not cover that call, the record waits for the next night. Records of
+other sources are done with their empty list, whatever `none` says. A `seedbed` line lists in `none`
+the owner's records done with an empty list, each with its ref and reason, and the `total` line counts
+the records asked again in `asked_again` and those sent in their own words in `own_words`.
 
 `about` says whom or what the fact is about: `owner`, the owner themself; `person`, someone in
 the owner's life named by the entity; `world`, a place, item, event or other thing of the owner's

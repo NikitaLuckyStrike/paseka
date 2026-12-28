@@ -456,6 +456,10 @@
           "items": {
             "$ref": "#/$defs/PersonIdentifier"
           }
+        },
+        "takes_back": {
+          "type": "boolean",
+          "description": "`true`: the fact says that something held true or said before is not so, was not said or was a guess. It is kept with the fact while it waits for the night's judge (`ReconcileItem.takes_back`). Absent = false."
         }
       },
       "required": [
@@ -2103,6 +2107,10 @@
           "type": "string",
           "description": "The embedder's model id of `dense` hints.",
           "minLength": 1
+        },
+        "takes_back": {
+          "type": "boolean",
+          "description": "`true`: the fact was proposed with `takes_back`; a `duplicate` verdict on it is `not_applied`. Absent = false."
         }
       },
       "required": [
@@ -2243,7 +2251,7 @@
     },
     "ReconcileApplied": {
       "type": "string",
-      "description": "What `reconcile_done` did with a verdict: `merged` (the new fact retracted in favour of the hint, whose proof count rose), `superseded` (the hint retracted in favour of the new fact), `contradiction` (recorded as an open digest item), `not_applied` (another verdict of the item took precedence, or the pair is kept), `stale` (the hint or the new fact was no longer current).",
+      "description": "What `reconcile_done` did with a verdict: `merged` (the new fact retracted in favour of the hint, whose proof count rose), `superseded` (the hint retracted in favour of the new fact), `contradiction` (recorded as an open digest item), `not_applied` (another verdict of the item took precedence, the pair is kept, or it is a `duplicate` of a fact that takes one back), `stale` (the hint or the new fact was no longer current).",
       "enum": [
         "merged",
         "superseded",

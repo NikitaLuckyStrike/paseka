@@ -120,6 +120,37 @@ fn take_lists_the_hinted_facts_with_their_hints_in_queue_order() {
     );
 }
 
+/// A fact proposed as taking something back is taken with the mark, and a `duplicate` verdict on
+/// it changes nothing: both facts stay, the earlier one with its one proof.
+#[test]
+fn a_duplicate_verdict_on_a_fact_that_takes_something_back_is_not_applied() {
+    let mut g = lexical_garden(&[], &[]);
+    let lists = write(&mut g, "Ada prefers lists.", c7::SourceKind::Agent, T0);
+    let at = T0 + DAY;
+    let mark = c7::ProposeRequest {
+        takes_back: Some(true),
+        ..candidate(
+            "Ada never asked for lists.",
+            c7::SourceKind::Owner,
+            at,
+            None,
+        )
+    };
+    let back = accept(&mut g, &mark, at);
+    let items = taken(&mut g, None, at + 1);
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].takes_back, Some(true));
+    let duplicate = verdict(&lists, c7::ReconcileRelation::Duplicate, "lists");
+    let judged = done(&mut g, vec![(back.clone(), vec![duplicate])], at + 2);
+    let outcome = &judged[0].outcomes[0];
+    assert_eq!(
+        (outcome.applied, outcome.change_id),
+        (c7::ReconcileApplied::NotApplied, None)
+    );
+    assert!(current(g.store(), &lists) && current(g.store(), &back));
+    assert_eq!(proof_count(g.store(), &FactId(lists)).unwrap(), 1);
+}
+
 /// A duplicate merges the new fact into the earlier one: the new one is retracted in favour of
 /// it, the earlier wording stays, and its proof count rises. Silent: nothing in the digest. The
 /// change is listed with both texts and is reversible: the undo writes the new fact back as a

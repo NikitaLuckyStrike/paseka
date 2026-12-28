@@ -15,6 +15,7 @@ mod merge;
 mod queue;
 mod summary;
 mod tally;
+mod unanswered;
 
 pub use card::Cards;
 pub use merge::{Pass, PassTotals, merge_pass};
@@ -49,8 +50,8 @@ use crate::wire::c4g::StopReason;
 use crate::wire::c7::{
     DenseState, EntityKind, ForgetDoneRequest, ForgetTakeRequest, Health, JudgeStats,
     ProposalStatus, ProposeRequest, ProposeResponse, ReconcileApplied, ReconcileDoneRequest,
-    ReconcileItem, ReconcileJudged, ReconcileStats, ReconcileTakeRequest, SeedRecord,
-    SeedbedDoneItem, SeedbedDoneRequest, SeedbedTakeRequest, SourceKind,
+    ReconcileItem, ReconcileJudged, ReconcileRelation, ReconcileStats, ReconcileTakeRequest,
+    SeedRecord, SeedbedDoneItem, SeedbedDoneRequest, SeedbedTakeRequest, SourceKind,
 };
 
 /// The `why` of an answer that hit `max_tokens`.
@@ -215,6 +216,15 @@ pub struct Totals {
     pub people_aged: u64,
     /// Facts about the owner whose old changing state the night dated into the past.
     pub owner_aged: u64,
+    /// Candidates the model marked as taking something back.
+    pub takes_back: u64,
+    /// The owner's seedbed records asked about again, alone: the first answer gave neither a
+    /// candidate nor a reason.
+    pub asked_again: u64,
+    /// Of them, records whose own words went to the edge for the owner's digest.
+    pub own_words: u64,
+    /// `duplicate` verdicts on facts that take something back, which the garden did not apply.
+    pub takes_back_duplicate: u64,
     /// Groups labelled from a short card of one sample.
     pub labelled_short: u64,
     /// Groups that took the label of the nearest labelled group by key.
@@ -367,7 +377,8 @@ impl Totals {
 
     /// Ends `request`, the proposal of `candidate` stated at `stated`, when it is told as over
     /// ([`people::end_past`]) and ages it when it is a changing state of the owner
-    /// ([`people::age_owner`]); counts one given an end by each.
+    /// ([`people::age_owner`]); counts one given an end by each. One that takes something back is no
+    /// state: an end would let what it refutes hold again after it.
     fn age_owner(
         &mut self,
         candidate: &Candidate,
@@ -375,6 +386,9 @@ impl Totals {
         stated: Option<f64>,
         now: f64,
     ) {
+        if candidate.takes_back {
+            return;
+        }
         self.ended += u64::from(candidate.ended && people::end_past(request, stated));
         self.owner_aged += u64::from(people::age_owner(candidate, request, stated, now));
     }
@@ -388,6 +402,7 @@ impl Totals {
         assistant: &str,
         now: f64,
     ) -> Option<ProposeRequest> {
+        self.takes_back += u64::from(candidate.takes_back);
         let mut request = self.screen(seed_proposal(record, candidate, assistant))?;
         let stated = request.observed_at.or(Some(record.written_at));
         self.age_owner(candidate, &mut request, stated, now);
@@ -547,6 +562,10 @@ impl Totals {
         total["people_released"] = self.people_released.into();
         total["people_aged"] = self.people_aged.into();
         total["owner_aged"] = self.owner_aged.into();
+        total["takes_back"] = self.takes_back.into();
+        total["asked_again"] = self.asked_again.into();
+        total["own_words"] = self.own_words.into();
+        total["takes_back_duplicate"] = self.takes_back_duplicate.into();
         total["judge_screened"] = self.judge_screened.into();
         total["judge_backlog"] = self.judge_backlog.into();
         total["judge_reserved"] = self.judge_reserved.into();
@@ -1204,7 +1223,8 @@ impl Night<'_> {
     }
 
     /// Sends one batch; `Some` stops the run. An answer that hits `max_tokens` is not asked
-    /// again: the batch is split in two halves sent in turn, down to one record, which is left.
+    /// again: the batch is split in two halves sent in turn, down to one record, which is left. The
+    /// owner's records it leaves unanswered are asked about alone once the others are done.
     #[cold]
     fn seed_batch(&mut self, garden: &Garden, batch: &[SeedRecord]) -> Result<Option<Stop>, Fail> {
         let prompt: String = batch.iter().map(extract::seed_line).collect();
@@ -1243,37 +1263,49 @@ impl Night<'_> {
             }
             Extracted::Answer(seed) => seed,
         };
-        self.totals.taken += batch.len() as u64;
-        #[allow(clippy::cast_precision_loss)]
-        let now = self.started as f64;
-        let items: Vec<SeedbedDoneItem> = batch
+        let (silent, answered): (Vec<_>, Vec<_>) = batch
             .iter()
-            .zip(records)
-            .map(|(record, candidates)| SeedbedDoneItem {
-                r#ref: record.r#ref.clone(),
-                candidates: Some(
-                    candidates
-                        .iter()
-                        .filter_map(|c| {
-                            self.totals
-                                .seeded(record, c, &self.settings.assistant_entity, now)
-                        })
-                        .collect(),
-                ),
-            })
+            .zip(&records)
+            .partition(|(record, answer)| unanswered::unanswered(record, answer));
+        self.totals.taken += answered.len() as u64;
+        let items: Vec<SeedbedDoneItem> = answered
+            .iter()
+            .map(|(record, answer)| self.seed_item(record, &answer.candidates))
             .collect();
         let count: usize = items
             .iter()
             .map(|i| i.candidates.as_ref().map_or(0, Vec::len))
             .sum();
         let stats = self.done(garden, &items)?;
-        let mut line = json!({"type": "seedbed", "records": batch.len(), "first": first,
+        let mut line = json!({"type": "seedbed", "records": answered.len(), "first": first,
             "last": last, "outcome": "done", "candidates": count, "outcomes": stats,
+            "none": unanswered::reasons(answered), "unanswered": silent.len(),
             "attempts": attempts, "tokens_in": usage.0, "tokens_out": usage.1,
             "usd": usage.2});
         self.drops(&mut line, &dropped);
         self.line(&line)?;
+        for (record, _) in silent {
+            if let Some(stop) = self.ask_alone(garden, record)? {
+                return Ok(Some(stop));
+            }
+        }
         Ok(None)
+    }
+
+    /// The `seedbed_done` item of `record` with the proposals of `candidates` past the screen.
+    fn seed_item(&mut self, record: &SeedRecord, candidates: &[Candidate]) -> SeedbedDoneItem {
+        #[allow(clippy::cast_precision_loss)]
+        let now = self.started as f64;
+        let assistant = &self.settings.assistant_entity;
+        SeedbedDoneItem {
+            r#ref: record.r#ref.clone(),
+            candidates: Some(
+                candidates
+                    .iter()
+                    .filter_map(|c| self.totals.seeded(record, c, assistant, now))
+                    .collect(),
+            ),
+        }
     }
 
     /// `seedbed_done` of `items`, counted; the counts of their outcomes.
@@ -1747,6 +1779,18 @@ impl Night<'_> {
             count(ReconcileApplied::Contradiction),
             count(ReconcileApplied::Stale),
         );
+        let refuted = |fact: &str| {
+            batch
+                .iter()
+                .any(|i| i.takes_back == Some(true) && i.fact.fact_id.as_deref() == Some(fact))
+        };
+        let unproved = done
+            .iter()
+            .filter(|i| refuted(&i.fact_id))
+            .flat_map(|i| &i.outcomes)
+            .filter(|o| o.relation == ReconcileRelation::Duplicate)
+            .count() as u64;
+        self.totals.takes_back_duplicate += unproved;
         self.totals.judged += done.len() as u64;
         self.totals.merged += merged;
         self.totals.superseded += superseded;
@@ -1757,6 +1801,7 @@ impl Night<'_> {
         line["superseded"] = superseded.into();
         line["contradictions"] = contradictions.into();
         line["stale"] = stale.into();
+        line["takes_back_duplicate"] = unproved.into();
         self.line(&line)?;
         Ok(None)
     }
@@ -1925,7 +1970,9 @@ const THIS_ASSISTANT: &str = "this assistant";
 /// A fact about the owner names the entity [`OWNER_ENTITY`] as a person, whatever name and kind
 /// the model gave it, but a rule of the assistant's work ([`working_rule`]) is no fact of the owner:
 /// it goes without its attribute to the entity `assistant`, where `search` finds it, and so does
-/// what the model put on [`THIS_ASSISTANT`].
+/// what the model put on [`THIS_ASSISTANT`]. A fact that takes something back goes without an
+/// attribute, which would keep it from the judge, and without times of its own, since it refutes
+/// what it is about for good.
 #[cold]
 fn proposal(
     candidate: &Candidate,
@@ -1946,23 +1993,25 @@ fn proposal(
         }
         About::Person | About::World => (candidate.entity.clone(), candidate.kind),
     };
+    let claims = !candidate.takes_back;
     Ok(ProposeRequest {
         fact: fact_text(&candidate.fact),
         entity: Some(entity),
         source_ref,
-        valid_from: candidate.valid_from,
+        valid_from: candidate.valid_from.filter(|_| claims),
         kind: Some(kind),
         domain: None,
-        attribute: candidate.attribute.clone().filter(|_| !rule),
-        valid_to: candidate.valid_to,
+        attribute: candidate.attribute.clone().filter(|_| claims && !rule),
+        valid_to: candidate.valid_to.filter(|_| claims),
         source_kind: None,
         observed_at: None,
         confidence: candidate.confidence,
-        ttl_kind: candidate.ttl_kind,
+        ttl_kind: candidate.ttl_kind.filter(|_| claims),
         secret_ref: None,
         private: None,
         pin: None,
         identifiers: None,
+        takes_back: candidate.takes_back.then_some(true),
     })
 }
 
@@ -1971,6 +2020,8 @@ fn proposal(
 /// ([`extract::section_date`]) was observed on that date at the latest, and a fact the model
 /// gave no start starts on it, not on the date the file was saved. The record's identifiers go with a
 /// candidate about the person the record names, not with one about anybody else its text mentions.
+/// A candidate that takes something back keeps the record's own words, so no wording of the model can
+/// turn it into the opposite claim.
 /// `assistant` is the entity of [`Settings::assistant_entity`].
 ///
 /// # Errors
@@ -1983,7 +2034,10 @@ pub fn seed_proposal(
     let own = &record.candidate;
     let section = extract::section_date(&own.source_ref);
     let mut request = proposal(candidate, own.source_ref.clone(), assistant)?;
-    request.valid_from = candidate.valid_from.or(section);
+    if candidate.takes_back {
+        request.fact = fact_text(&own.fact);
+    }
+    request.valid_from = request.valid_from.or(section);
     request.source_kind = own.source_kind;
     request.observed_at = match (own.observed_at, section) {
         (Some(at), Some(section)) => Some(at.min(section)),
@@ -2024,7 +2078,7 @@ pub fn history_proposal(
         SourceKind::Raw
     });
     let now = crate::journal::unix_now() as f64;
-    let starts = request.valid_from.map(|from| from.min(now));
+    let starts = candidate.valid_from.map(|from| from.min(now));
     request.observed_at = Some(message.observed().or(starts).ok_or(Screened::Undated)?);
     Ok(request)
 }

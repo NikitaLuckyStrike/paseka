@@ -42,6 +42,7 @@ day in the fact as the record writes it.
 price, availability, timetable, opening_hours, contacts, product, law, place.
 - confidence: from 0 to 1, how sure the record is of the fact.
 - about: one of owner, person, world, assistant, outsider, as defined below.
+- takes_back (optional): true when the record takes a statement back, as defined below.
 
 Keep the subject of the clause each fact comes from. A vacancy, offer, plan, option, \
 comparison or a remark that something would be compatible with something else is a fact about \
@@ -65,8 +66,20 @@ no attribute. Write it on the entity of the tool or project it governs, or on th
 \"this assistant\" when it governs the assistant itself, about world. A \
 rule of the owner's own life (no screens after ten, no sugar) stays the owner's.
 
-Give an empty candidates list for a record that holds no lasting fact (a greeting, a passing \
-remark, a question, a finished errand) or that only repeats another record of the input. \
+A record may take a statement back: it says that something held true or said before is not so, \
+was not said or was only a guess (\"I never said that\", \"that is not true\", \"it was a guess\"). \
+However short, it is never an empty list nor a passing remark. Write a candidate with takes_back \
+true and without attribute, valid_from and valid_to, on the entity the refuted statement is \
+about, not on the one who made or corrected it. Its fact tells what was taken back and never \
+claims the opposite: \"Ada did not say she likes lists\" is not \"Ada dislikes lists\". Its \
+confidence is how sure the record is that the statement does not hold. When the record corrects \
+one part of a statement and keeps another, or says what holds instead, write that part as a \
+candidate of its own without takes_back.
+
+Give an empty candidates list only for a record that holds no lasting fact and takes nothing \
+back, and name why in the record's key none, one word of: greeting; remark, a passing one; \
+question; errand, a finished one; repeat, it only repeats another record of the input; secret, \
+it holds nothing but a secret value. A record with candidates has no key none. \
 Phone numbers, e-mail and street addresses and other contacts are ordinary facts: write them \
 as text. Never write a password, token, key or card number into a fact: the owner keeps those \
 in the stash, so a fact may only say that such a secret exists and what it is for.
@@ -75,7 +88,9 @@ Answer with one JSON object and nothing else, naming every record of the input e
 using no other keys:
 {\"records\":[{\"ref\":\"seed:1\",\"candidates\":[{\"entity\":\"Ada Example\",\"kind\":\"person\",\
 \"fact\":\"Ada Example lives at 9 Sample Road.\",\"attribute\":\"address\",\"confidence\":0.9,\
-\"about\":\"person\"}]}]}";
+\"about\":\"person\"}]},{\"ref\":\"seed:2\",\"candidates\":[{\"entity\":\"Ada Example\",\"kind\":\"person\",\
+\"fact\":\"Ada Example did not say she likes lists.\",\"confidence\":0.9,\"about\":\"person\",\
+\"takes_back\":true}]},{\"ref\":\"seed:3\",\"candidates\":[],\"none\":\"greeting\"}]}";
 
 /// The system prompt of stage c: one unit of the queue, a part of a chat, a session, a dialogue, a
 /// document or a file's slices, with what the stock knows of its group.
@@ -124,6 +139,17 @@ childhood, cannot stand it).
 A preference or state holds when it was stated, not forever: give it a valid_from, the \
 date of its line when the unit gives no other.
 
+A line may take a statement back: it says that something held true or said before is not so, was \
+not said or was only a guess (\"I never said that\", \"that is not true\", \"it was a guess\"). \
+However short, it is never left out nor a passing remark or a moment when the statement was about \
+the owner or a person of the owner's life. Write a candidate with takes_back true and without \
+attribute, valid_from, valid_to and ended, on the entity the refuted statement is about, not on \
+the one who made or corrected it. Its fact tells what was taken back and never claims the \
+opposite: \"Ada did not say she likes lists\" is not \"Ada dislikes lists\". Its confidence is how \
+sure the line is that the statement does not hold. When the line corrects one part of a \
+statement and keeps another, or says what holds instead, write that part as a candidate of its \
+own without takes_back.
+
 A candidate is one fact about one entity, with these keys:
 - entity: the name of the person, place, event, item, preference or visit the fact is about (a \
 person's full name when the unit gives it).
@@ -158,6 +184,7 @@ price, availability, timetable, opening_hours, contacts, product, law, place.
 - retold (optional): true when the fact comes from a retelling, such as notes, a summary, a \
 digest or an assistant's account, rather than the words of the owner or of the person it \
 concerns.
+- takes_back (optional): true when the line takes a statement back, as defined above.
 - about: one of owner, person, world, assistant, outsider, moment, code: owner for the owner \
 themself; person for someone in the owner's life, named by the entity; world for a place, item, \
 event or other thing of the owner's life; assistant for the assistant's own operation, its \
@@ -237,6 +264,9 @@ pub struct Candidate {
     pub counterpart: bool,
     /// Stage c: the message tells the fact as over by its time.
     pub ended: bool,
+    /// The source says that something held true or said before is not so, was not said or was a
+    /// guess; the fact tells what was taken back.
+    pub takes_back: bool,
 }
 
 /// The types of a fact stage c asks for (`type`).
@@ -302,11 +332,34 @@ pub struct History {
     pub dropped: Vec<Dropped>,
 }
 
+/// The words by which a stage a answer names why a record gives no candidate (`none`).
+pub const NONE_REASONS: [&str; 6] = [
+    "greeting", "remark", "question", "errand", "repeat", "secret",
+];
+
+/// What a stage a answer says of one record.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SeedAnswer {
+    /// Its candidates that keep their schema.
+    pub candidates: Vec<Candidate>,
+    /// Why its list is empty, one of [`NONE_REASONS`]; `None` when the answer names no such word
+    /// or its list was not empty.
+    pub none: Option<&'static str>,
+}
+
+impl SeedAnswer {
+    /// Whether the answer neither gives a candidate nor says why there is none.
+    #[must_use]
+    pub fn silent(&self) -> bool {
+        self.candidates.is_empty() && self.none.is_none()
+    }
+}
+
 /// The answer of a stage a call.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Seed {
-    /// The candidates of each record, in the order of the batch's refs.
-    pub records: Vec<Vec<Candidate>>,
+    /// What it says of each record, in the order of the batch's refs.
+    pub records: Vec<SeedAnswer>,
     /// The candidates dropped for breaking their schema, over all records.
     pub dropped: Vec<Dropped>,
 }
@@ -475,7 +528,7 @@ fn required_text(map: &Map<String, Value>, key: &str) -> Result<String, Dropped>
 }
 
 /// The keys of a candidate; `message` and those after it only in stage c.
-const CANDIDATE_KEYS: [&str; 17] = [
+const CANDIDATE_KEYS: [&str; 18] = [
     "entity",
     "kind",
     "fact",
@@ -485,6 +538,7 @@ const CANDIDATE_KEYS: [&str; 17] = [
     "ttl_kind",
     "confidence",
     "about",
+    "takes_back",
     "message",
     "retold",
     "type",
@@ -505,7 +559,7 @@ fn candidate(value: &Value, messages: Option<usize>) -> Result<Candidate, Droppe
     let keys = if messages.is_some() {
         &CANDIDATE_KEYS[..]
     } else {
-        &CANDIDATE_KEYS[..9]
+        &CANDIDATE_KEYS[..10]
     };
     if let Some(unknown) = map.keys().find(|k| !keys.contains(&k.as_str())) {
         return Err(Dropped::new(
@@ -583,6 +637,7 @@ fn candidate(value: &Value, messages: Option<usize>) -> Result<Candidate, Droppe
         close: map.get("close").and_then(Value::as_bool) == Some(true),
         counterpart: map.get("counterpart").and_then(Value::as_bool) == Some(true),
         ended: map.get("ended").and_then(Value::as_bool) == Some(true),
+        takes_back: map.get("takes_back").and_then(Value::as_bool) == Some(true),
     })
 }
 
@@ -607,8 +662,22 @@ fn candidates(
     Ok(kept)
 }
 
-/// The candidates of every record of a stage a answer, in the order of `refs`: the answer names
-/// each ref of the batch exactly once and no other. A candidate that breaks its schema is dropped.
+/// Why the list of `record` is empty, by its key `none`; `None` for a list that is not empty, for an
+/// absent key and for any other value than a word of [`NONE_REASONS`].
+fn none_reason(record: &Map<String, Value>) -> Option<&'static str> {
+    let empty = record
+        .get("candidates")
+        .and_then(Value::as_array)
+        .is_some_and(Vec::is_empty);
+    let word = record.get("none").and_then(Value::as_str)?;
+    NONE_REASONS
+        .iter()
+        .copied()
+        .find(|reason| empty && *reason == word)
+}
+
+/// What a stage a answer says of every record, in the order of `refs`: the answer names each ref
+/// of the batch exactly once and no other. A candidate that breaks its schema is dropped.
 ///
 /// # Errors
 /// [`Malformed`] when the answer breaks the schema.
@@ -619,11 +688,15 @@ pub fn parse_seed(text: &str, refs: &[String]) -> Result<Seed, Malformed> {
         .get("records")
         .and_then(Value::as_array)
         .ok_or("records is not a list")?;
-    let mut found: Vec<Option<Vec<Candidate>>> = vec![None; refs.len()];
+    let mut found: Vec<Option<SeedAnswer>> = vec![None; refs.len()];
     let mut dropped = Vec::new();
     for record in records {
         let record = record.as_object().ok_or("record is not an object")?;
-        only(record, &["ref", "candidates"], "record has an unknown key")?;
+        only(
+            record,
+            &["ref", "candidates", "none"],
+            "record has an unknown key",
+        )?;
         let r = record
             .get("ref")
             .and_then(Value::as_str)
@@ -635,7 +708,10 @@ pub fn parse_seed(text: &str, refs: &[String]) -> Result<Seed, Malformed> {
         if found[at].is_some() {
             return Err("record named twice");
         }
-        found[at] = Some(candidates(record, None, &mut dropped)?);
+        found[at] = Some(SeedAnswer {
+            candidates: candidates(record, None, &mut dropped)?,
+            none: none_reason(record),
+        });
     }
     let records = found
         .into_iter()
@@ -862,8 +938,8 @@ mod tests {
         let parsed = parse_seed(answer, &refs(&["seed:1", "seed:2"])).unwrap();
         assert_eq!(parsed.dropped, Vec::new());
         let parsed = parsed.records;
-        assert_eq!(parsed[1], Vec::new());
-        let c = &parsed[0][0];
+        assert_eq!(parsed[1], SeedAnswer::default());
+        let c = &parsed[0].candidates[0];
         assert_eq!(c.entity, "Ada Example");
         assert_eq!(c.kind, EntityKind::Person);
         assert_eq!(c.attribute.as_deref(), Some("address"));
@@ -955,7 +1031,7 @@ mod tests {
             let answer =
                 format!(r#"{{"records":[{{"ref":"seed:1","candidates":[{ok},{bad},{ok}]}}]}}"#);
             let parsed = parse_seed(&answer, &refs(&["seed:1"])).unwrap();
-            assert_eq!(parsed.records[0].len(), 2, "{bad}");
+            assert_eq!(parsed.records[0].candidates.len(), 2, "{bad}");
             assert_eq!(
                 parsed.dropped,
                 vec![Dropped {
@@ -969,11 +1045,29 @@ mod tests {
     }
 
     #[test]
+    fn a_record_without_a_candidate_is_silent_unless_its_empty_list_names_a_known_reason() {
+        for (record, none) in [
+            (r#""candidates":[],"none":"greeting""#, Some("greeting")),
+            (r#""candidates":[],"none":"secret""#, Some("secret")),
+            (r#""candidates":[],"none":"boring""#, None),
+            (r#""candidates":[],"none":7"#, None),
+            (r#""candidates":[],"none":null"#, None),
+            (r#""candidates":[]"#, None),
+            (r#""candidates":[{"entity":"A"}],"none":"remark""#, None),
+        ] {
+            let answer = format!(r#"{{"records":[{{"ref":"seed:1",{record}}}]}}"#);
+            let parsed = parse_seed(&answer, &refs(&["seed:1"])).unwrap();
+            assert_eq!(parsed.records[0].none, none, "{record}");
+            assert_eq!(parsed.records[0].silent(), none.is_none(), "{record}");
+        }
+    }
+
+    #[test]
     fn an_unknown_ttl_kind_is_absent_and_its_candidate_kept() {
         let answer = r#"{"records":[{"ref":"seed:1","candidates":[{"entity":"A","kind":"person","fact":"A is.","ttl_kind":"bogus","about":"owner"}]}]}"#;
         let parsed = parse_seed(answer, &refs(&["seed:1"])).unwrap();
         assert_eq!(parsed.dropped, Vec::new());
-        assert_eq!(parsed.records[0][0].ttl_kind, None);
+        assert_eq!(parsed.records[0].candidates[0].ttl_kind, None);
     }
 
     #[test]
@@ -981,7 +1075,7 @@ mod tests {
         let answer = r#"{"records":[{"ref":"seed:1","candidates":[{"entity":"Ada Example","kind":"person","fact":"Ada Example was born on 14 May 1931.","attribute":"birthday","valid_from":"1931-05-14","valid_to":"1969-12-31","about":"person"}]}]}"#;
         let parsed = parse_seed(answer, &refs(&["seed:1"])).unwrap();
         assert_eq!(parsed.dropped, Vec::new());
-        let c = &parsed.records[0][0];
+        let c = &parsed.records[0].candidates[0];
         assert_eq!(c.valid_from, Some(-1_219_276_800.0));
         assert_eq!(c.valid_to, Some(-1.0));
     }
@@ -995,7 +1089,7 @@ mod tests {
             let answer = json!({"records": [{"ref": "seed:1", "candidates": [candidate]}]});
             let parsed = parse_seed(&answer.to_string(), &refs(&["seed:1"])).unwrap();
             assert_eq!(parsed.dropped, Vec::new(), "{date}");
-            let c = &parsed.records[0][0];
+            let c = &parsed.records[0].candidates[0];
             assert_eq!((c.valid_from, c.valid_to), (None, None), "{date}");
             assert_eq!(c.fact, fact);
         }
@@ -1065,6 +1159,7 @@ mod tests {
                 private: None,
                 pin: None,
                 identifiers: None,
+                takes_back: None,
             },
             written_at: 1_700_000_000.0,
             conflicts_with: None,
@@ -1105,6 +1200,7 @@ mod tests {
                 private: Some(true),
                 pin: None,
                 identifiers: None,
+                takes_back: None,
             },
             written_at: 1_795_613_126.0,
             conflicts_with: None,

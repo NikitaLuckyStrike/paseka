@@ -102,8 +102,11 @@ and correct on their own initiative, and an agent may offer it, but no routine m
 - `reconcile_take {after?, limit 1..100}` first hints again the facts whose hints all closed and
   gives lexical hints to the waiting facts due for them (section 1), then returns the hinted
   facts in queue order:
-  `{seq, entity, entity_name, fact: Fact, hints: [Fact], basis, embedder?}`, each `Fact` as
-  `search` returns it with its `fact_id`. A secret pointer is never queued, never a hint.
+  `{seq, entity, entity_name, fact: Fact, hints: [Fact], basis, embedder?, takes_back?}`, each `Fact`
+  as `search` returns it with its `fact_id`. `takes_back` is the mark of the queued candidate (C7
+  0.37.0): the fact says that something held true or said before is not so, was not said or was a
+  guess (ADR-0078 section 3). A candidate queued without it is unmarked. A secret pointer is never
+  queued, never a hint.
 - `reconcile_done {judge, items: [{fact_id, verdicts: [{hint, relation, note?}]}], stats?}` with
   `relation` one of `duplicate`, `supersedes`, `contradiction`; a hint without a verdict is
   compatible. `judge` names the judge's model (the gateway's model id, else the route) and the
@@ -127,7 +130,8 @@ and correct on their own initiative, and an agent may offer it, but no routine m
     applied as a contradiction.
   - **duplicate**: the new fact is retracted in favour of the hint, **the earlier wording is
     kept**, and the hint's `proof_count` rises by one through a `duplicate` proposal row with
-    the new fact's `source_ref`, as for an intake duplicate.
+    the new fact's `source_ref`, as for an intake duplicate. On a fact that takes something back
+    it is `not_applied`: a refutation is no proof of what it refutes.
   - Precedence inside one item: every contradiction is recorded; only without one are the
     supersedes applied; only without either is the first duplicate (by hint rank) applied. A
     verdict that does not apply is recorded `not_applied`, one whose hint or new fact is no
@@ -146,8 +150,10 @@ and correct on their own initiative, and an agent may offer it, but no routine m
   whole entities up to `night.judge_batch` new facts (default 25, 1 to 100), cut earlier at
   `night.max_prompt_tokens`; an entity with more is cut into parts of `judge_batch`. A call is
   one C4G turn on `night.route` with no tools: the system prompt `night/judge.txt` (version
-  `judge-v4`) and JSON lines, per entity one `entity` line, the union of its items' hints once
-  as `earlier` lines and its items as `new` lines with the refs of their own hints. The strict
+  `judge-v5`) and JSON lines, per entity one `entity` line, the union of its items' hints once
+  as `earlier` lines and its items as `new` lines with the refs of their own hints, a fact that
+  takes something back with `takes_back`. For such a fact the prompt calls the hint it takes back
+  `supersedes` and a hint about something else compatible. The strict
   answer names every new fact once with verdicts only for hints that are not compatible
   (unknown keys, refs, hints of another item or relations are malformed). A malformed answer is
   asked once more and then left; an answer that hits `max_tokens` is split in halves down to one
@@ -161,7 +167,8 @@ and correct on their own initiative, and an agent may offer it, but no routine m
   dropped.
 - The run report gains one `judge` line per call (counts only, no fact text) and the totals
   `judged`, `merged`, `superseded`, `contradictions`, `stale`, `judge_failures`,
-  `judge_timeouts`, `judge_usd`; the summary line names `judged`. A gateway timeout ends stage
+  `judge_timeouts`, `judge_usd` and `takes_back_duplicate`, the `duplicate` verdicts not applied on
+  facts that take something back; the summary line names `judged`. A gateway timeout ends stage
   d, is counted, and the run ends `failed` as for the other stages.
 - No hint reaches the agent that proposes a fact in the day; that is a follow-up (section 8).
 

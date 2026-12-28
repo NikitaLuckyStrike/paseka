@@ -86,7 +86,7 @@ pub const CONTRACTS: &[Contract] = &[
     },
     Contract {
         id: "C7",
-        version: "0.36.0",
+        version: "0.37.0",
         file: "c7-garden.schema.json",
         title: "Garden",
         status: "draft",

@@ -130,7 +130,12 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   each sent alone in the same run. A seed line carries the record's `source_ref` and, from a
   `#YYYY-MM-DD...` fragment of it, its `section_date`; an undated candidate starts on that date and
   the file's later date never reaches the model, and both extraction prompts keep the subject of a
-  clause (ADR-0161). Every candidate carries `about`; one about the assistant's own operation or an
+  clause (ADR-0161). A record or line that takes a statement back gives a candidate with `takes_back`,
+  proposed without an attribute, dates or ageing and in stage a in the record's own words
+  (`stages::seed_proposal`); no screen by `matters` or cosine drops it before the judge. An owner's
+  record answered with neither a candidate nor a reason in `none` is asked about once more, alone, then
+  goes to the digest in its own words (`night/stages/unanswered.rs`, ADR-0078 section 3). Every
+  candidate carries `about`; one about the assistant's own operation or an
   outsider is dropped before `propose` and counted, and one about the owner is proposed on entity
   `owner` as a person (ADR-0078 section 3). `stages::history_proposal` alone decides the source of a
   fact of stage c: `agent` for a retold one or one of a line whose author is `assistant` or `event`,
@@ -146,7 +151,8 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   subscriptions (`src/weekly_limit.rs`, its last estimates in `weekly-limits.json` of
   `night.state`), else 1 USD. The limit is asked once a run; a failure is a reason in the report and
   never ends the run. Stage d, the judge (ADR-0096, `night/judge.rs`, its prompt `night/judge.txt`,
-  `judge::PROMPT_VERSION`), takes the facts the garden hinted with `reconcile_take`, sends whole
+  `judge::PROMPT_VERSION`: raise it with every change of the prompt), takes the facts the garden
+  hinted with `reconcile_take`, sends whole
   entities per call up to `night.judge_batch` new facts, reads the answer per new fact (a fact left
   out or named by a defective item waits, none of its verdicts applied, counted in `judge_dropped`;
   an answer deciding no fact is malformed) and hands the verdicts with its own counts to

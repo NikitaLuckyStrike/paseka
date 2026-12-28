@@ -1133,6 +1133,7 @@ fn unplaced_namesake(s: &mut Store, name: &str) -> Result<Option<EntityId>, BedE
         private: None,
         pin: None,
         identifiers: None,
+        takes_back: None,
     };
     let Named::Known(e) = Edge::new(s, EdgeConfig::default()).name(&naming)? else {
         return Ok(None);

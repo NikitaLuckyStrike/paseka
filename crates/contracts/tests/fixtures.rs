@@ -526,6 +526,7 @@ fn c7_fixtures_match_the_types() {
     roundtrip::<c::ProposeRequest>("c7/valid/ProposeRequest.no_entity.json");
     roundtrip::<c::ProposeRequest>("c7/valid/ProposeRequest.owner.json");
     roundtrip::<c::ProposeRequest>("c7/valid/ProposeRequest.pin.json");
+    roundtrip::<c::ProposeRequest>("c7/valid/ProposeRequest.takes_back.json");
     roundtrip::<c::ProposeRequest>("c7/valid/ProposeRequest.unpin.json");
     roundtrip::<c::ProposeResponse>("c7/valid/ProposeResponse.accepted.json");
     roundtrip::<c::ProposeResponse>("c7/valid/ProposeResponse.ambiguous_entity.json");
@@ -539,6 +540,7 @@ fn c7_fixtures_match_the_types() {
     roundtrip::<c::ReconcileDoneResponse>("c7/valid/ReconcileDoneResponse.mixed.json");
     roundtrip::<c::ReconcileItem>("c7/valid/ReconcileItem.lexical.json");
     roundtrip::<c::ReconcileItem>("c7/valid/ReconcileItem.namesake.json");
+    roundtrip::<c::ReconcileItem>("c7/valid/ReconcileItem.takes_back.json");
     roundtrip::<c::ReconcileReviewRequest>("c7/valid/ReconcileReviewRequest.empty.json");
     roundtrip::<c::ReconcileReviewRequest>("c7/valid/ReconcileReviewRequest.filters.json");
     roundtrip::<c::ReconcileReviewResponse>("c7/valid/ReconcileReviewResponse.two.json");
