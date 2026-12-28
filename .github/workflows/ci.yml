@@ -148,8 +148,9 @@ jobs:
           /usr/bin/python3 -m venv "$RUNNER_TEMP/hive-py-venv"
           "$RUNNER_TEMP/hive-py-venv/bin/pip" install --require-hashes --no-deps -r hive-py/requirements.lock
           echo "$RUNNER_TEMP/hive-py-venv/bin" >> "$GITHUB_PATH"
-      # crates/engine/tests/cli.rs checks under strace that `report export` opens no socket.
-      - run: sudo apt-get install -y --no-install-recommends strace || { sudo apt-get update && sudo apt-get install -y --no-install-recommends strace; }
+      # crates/engine/tests/cli.rs checks under strace that `report export` opens no socket;
+      # crates/engine/tests/tools.rs reads a PDF with the pdftotext of poppler-utils.
+      - run: sudo apt-get install -y --no-install-recommends strace poppler-utils || { sudo apt-get update && sudo apt-get install -y --no-install-recommends strace poppler-utils; }
       # Includes the contract consumer tests (crates/contracts/tests/fixtures.rs) and the
       # xtask unit tests (boundary violations, schema compatibility, ADR parsing). nextest runs
       # each test in a process of its own and the tests of every binary side by side; profile

@@ -15,9 +15,9 @@ use super::read::{DEDUP_STATUS_MESSAGE, check_regular};
 use super::repr::repr;
 use super::tracker::Shared;
 use super::{
-    Args, Context, Interrupt, Output, PATCH, Tool, WRITE_FILE, difflib, fuzzy, is_py_space,
-    json_array, json_object, json_str, normalize, object_schema, py_splitlines, py_strip, realpath,
-    resolve, type_name, v4a,
+    Args, Context, Interrupt, Output, PATCH, Tool, WRITE_FILE, arg_with, choice_arg, difflib,
+    flag_arg, fuzzy, is_py_space, json_array, json_object, json_str, normalize, object_schema,
+    py_splitlines, py_strip, realpath, resolve, text_arg, type_name, v4a,
 };
 
 /// `write_file`; a write makes the next `read_file` of the path return its content again.
@@ -51,15 +51,11 @@ impl Tool for WriteFile {
                 .into(),
             input_schema: object_schema(
                 json!({
-                    "path": {
-                        "type": "string",
-                        "description": "Path to the file to write (will be created if it doesn't \
-                                        exist, overwritten if it does)"
-                    },
-                    "content": {
-                        "type": "string",
-                        "description": "Complete content to write to the file"
-                    }
+                    "path": text_arg(
+                        "Path to the file to write (will be created if it doesn't \
+                         exist, overwritten if it does)"
+                    ),
+                    "content": text_arg("Complete content to write to the file")
                 }),
                 &["path", "content"],
             ),
@@ -132,44 +128,42 @@ impl Tool for Patch {
                 .into(),
             input_schema: object_schema(
                 json!({
-                    "mode": {
-                        "type": "string",
-                        "enum": ["replace", "patch"],
-                        "description": "Edit mode. 'replace' (default): requires path + \
-                                        old_string + new_string. 'patch': requires patch content \
-                                        only.",
-                        "default": "replace"
-                    },
-                    "path": {
-                        "type": "string",
-                        "description": "REQUIRED when mode='replace'. File path to edit."
-                    },
-                    "old_string": {
-                        "type": "string",
-                        "description": "REQUIRED when mode='replace'. Exact text to find and \
-                                        replace. Must be unique in the file unless \
-                                        replace_all=true. Include surrounding context lines to \
-                                        ensure uniqueness."
-                    },
-                    "new_string": {
-                        "type": "string",
-                        "description": "REQUIRED when mode='replace'. Changed replacement text; \
-                                        it must differ from old_string. Pass empty string '' to \
-                                        delete the matched text."
-                    },
-                    "replace_all": {
-                        "type": "boolean",
-                        "description": "Replace all occurrences instead of requiring a unique \
-                                        match (default: false)",
-                        "default": false
-                    },
-                    "patch": {
-                        "type": "string",
-                        "description": "REQUIRED when mode='patch'. V4A format patch content. \
-                                        Format:\n*** Begin Patch\n*** Update File: \
-                                        path/to/file\n@@ context hint @@\n context \
-                                        line\n-removed line\n+added line\n*** End Patch"
-                    }
+                    "mode": arg_with(
+                        choice_arg(
+                            &["replace", "patch"],
+                            "Edit mode. 'replace' (default): requires path + \
+                             old_string + new_string. 'patch': requires patch content \
+                             only."
+                        ),
+                        "default",
+                        "replace".into()
+                    ),
+                    "path": text_arg("REQUIRED when mode='replace'. File path to edit."),
+                    "old_string": text_arg(
+                        "REQUIRED when mode='replace'. Exact text to find and \
+                         replace. Must be unique in the file unless \
+                         replace_all=true. Include surrounding context lines to \
+                         ensure uniqueness."
+                    ),
+                    "new_string": text_arg(
+                        "REQUIRED when mode='replace'. Changed replacement text; \
+                         it must differ from old_string. Pass empty string '' to \
+                         delete the matched text."
+                    ),
+                    "replace_all": arg_with(
+                        flag_arg(
+                            "Replace all occurrences instead of requiring a unique \
+                             match (default: false)"
+                        ),
+                        "default",
+                        false.into()
+                    ),
+                    "patch": text_arg(
+                        "REQUIRED when mode='patch'. V4A format patch content. \
+                         Format:\n*** Begin Patch\n*** Update File: \
+                         path/to/file\n@@ context hint @@\n context \
+                         line\n-removed line\n+added line\n*** End Patch"
+                    )
                 }),
                 &["mode"],
             ),

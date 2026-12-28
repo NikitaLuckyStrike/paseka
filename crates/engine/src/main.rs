@@ -37,7 +37,7 @@ use paseka_engine::owner_turn::{self, TurnRun};
 use paseka_engine::policy::{
     Chain, Classifier, DEFAULT_TIMEOUT, GuardrailConfig, Hardline, INSTRUCTION_FIELDS, NOTE_FIELDS,
     NoAskGuard, Origin, OwnerUrgent, Policy, Sender, StateDbGuard, TextTemplate, ToolGuardrails,
-    TurnReminder, TurnResult,
+    TurnReminder, TurnResult, WideWalk,
 };
 use paseka_engine::prompt::core::Core;
 use paseka_engine::prompt::garden::{self as garden_prompt, CoreProfile, DEFAULT_CORE_CHAR_LIMIT};
@@ -1288,7 +1288,6 @@ fn journaled(
             compressor: &mut compressor,
             window,
             clock: &unix_now,
-            detached: detach.map(Detach::detached),
         }),
         context: context.as_deref(),
         images: paseka_engine::images::blocks(&run.images, 0),
@@ -1376,7 +1375,9 @@ fn idle_compaction(
     let live = journal.messages(session)?;
     drop(journal);
     match compressor.compress(&live, window, unix_now(), interrupt) {
-        Some(Compression::Compacted { messages, .. }) => Ok(Some(messages)),
+        Some(Compression::Compacted { messages, .. } | Compression::Pruned { messages }) => {
+            Ok(Some(messages))
+        }
         Some(Compression::Aborted { reason }) => Err(format!(
             "the summary turn failed: {}",
             reason.as_deref().unwrap_or("cooling down after a failure")
@@ -1757,6 +1758,7 @@ fn policies(
     }
     policies.push(Box::new(hardline));
     policies.push(Box::new(guard));
+    policies.push(Box::new(WideWalk::new(env("HOME").map(PathBuf::from))));
     policies.push(Box::new(OwnerUrgent::default()));
     policies.push(Box::new(TurnResult::default()));
     let reminder = config::TURN_REMINDER_FILE;

@@ -14,7 +14,7 @@ use paseka_contracts::generated::c4g;
 use paseka_contracts::plugin_client::{ClientOp, PluginEntry};
 use serde_json::{Map, Value, json};
 
-use super::{Args, Context, DuplicateTool, Output, Registry, object_schema, py_json};
+use super::{Args, Context, DuplicateTool, Output, Registry, object_schema, py_json, text_arg};
 use crate::plugin_host;
 pub use crate::plugin_host::Error;
 use crate::policy::Origin;
@@ -205,10 +205,7 @@ impl super::Tool for PluginToggle {
             description: description.into(),
             input_schema: object_schema(
                 json!({
-                    "plugin": {
-                        "type": "string",
-                        "description": "The plugin's name, as plugins_list gives it."
-                    }
+                    "plugin": text_arg("The plugin's name, as plugins_list gives it.")
                 }),
                 &["plugin"],
             ),

@@ -339,7 +339,6 @@ fn turn(journal: &mut Journal, fake: &FakeGateway, prompt: &str, cwd: &Path) -> 
             compressor: &mut compressor,
             window: None,
             clock: &clock,
-            detached: None,
         }),
         ..agent(&client, &tools, &mut chain, cwd, &template)
     }

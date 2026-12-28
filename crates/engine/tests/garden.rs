@@ -250,8 +250,8 @@ impl GardenSearchProbe {
     }
 }
 
-/// The candidate is the owner's only when the assistant says that the owner stated it, and only in
-/// the owner's own turn.
+/// The candidate is the owner's only when the assistant says that the owner stated it, raw material
+/// when it says that a document did, and either only in the owner's own turn.
 #[test]
 fn garden_propose_sends_as_the_owners_only_what_the_owner_said_in_their_own_turn() {
     let fake = garden_answering(
@@ -262,9 +262,11 @@ fn garden_propose_sends_as_the_owners_only_what_the_owner_said_in_their_own_turn
     let (owner_turn, other_turn) = (Origin::TopLevelOwner, Origin::Other);
     let cases = [
         (owner_turn, Some("owner"), "owner"),
+        (owner_turn, Some("document"), "raw"),
         (owner_turn, Some("assistant"), "agent"),
         (owner_turn, None, "agent"),
         (other_turn, Some("owner"), "agent"),
+        (other_turn, Some("document"), "agent"),
         (other_turn, Some("assistant"), "agent"),
         (other_turn, None, "agent"),
     ];
@@ -311,7 +313,7 @@ fn garden_propose_refuses_an_unknown_author_before_any_call() {
         });
         let refused = error(&call(&fake, origin, "garden_propose", input));
         assert!(
-            refused.contains("author must be owner or assistant"),
+            refused.contains("author must be owner, document or assistant"),
             "{refused}"
         );
     }

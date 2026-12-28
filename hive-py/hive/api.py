@@ -4,6 +4,7 @@
 terminal state. A future fast lane (retrieval cards) reuses both: create + wait(5s),
 otherwise the result arrives later as an event.
 """
+import itertools
 import json
 import math
 import re
@@ -722,6 +723,17 @@ def card_row(conn, card_id):
     return row
 
 
+def waits_for(conn, card_id, other_id):
+    """Whether `card_id` is `other_id` or waits for it, directly or through other cards: a card waits for its blockers,
+    an epic for its required children."""
+    return conn.execute("""WITH RECURSIVE upstream(id) AS (
+                             SELECT ? UNION
+                             SELECT CASE l.kind WHEN 'blocked_by' THEN l.target_id ELSE l.card_id END
+                             FROM upstream u JOIN links l ON (l.card_id=u.id AND l.kind='blocked_by')
+                                                          OR (l.target_id=u.id AND l.kind='parent' AND l.optional=0))
+                           SELECT 1 FROM upstream WHERE id=?""", (card_id, other_id)).fetchone() is not None
+
+
 def link_blocker(conn, card, blocker_id, actor, now):
     """Inside a tx. Store `card` blocked_by `blocker_id`; False when the link already exists.
     Rejects an unlinkable card state, an unknown blocker, a self link and a link that closes a cycle."""
@@ -735,11 +747,7 @@ def link_blocker(conn, card, blocker_id, actor, now):
     if conn.execute("SELECT 1 FROM links WHERE card_id=? AND kind='blocked_by' AND target_id=?",
                     (card['id'], blocker_id)).fetchone():
         return False
-    cycle = conn.execute("""WITH RECURSIVE upstream(id) AS (
-                              SELECT ? UNION SELECT l.target_id FROM links l JOIN upstream u ON l.card_id=u.id
-                              WHERE l.kind='blocked_by')
-                            SELECT 1 FROM upstream WHERE id=?""", (blocker_id, card['id'])).fetchone()
-    if cycle:
+    if waits_for(conn, blocker_id, card['id']):
         raise CardError(f"card {blocker_id} already depends on {card['id']}; the link would close a cycle")
     conn.execute("INSERT INTO links(card_id,kind,target_id,created_at) VALUES(?,'blocked_by',?,?)",
                  (card['id'], blocker_id, now))
@@ -748,15 +756,16 @@ def link_blocker(conn, card, blocker_id, actor, now):
 
 
 def wait_for_blockers(conn, card, actor):
-    """Inside a tx. Park a created or queued card in blocked while any of its blockers is not done."""
+    """Inside a tx. Park a created or queued card in blocked while any of its blockers is not done; whether it did."""
     if card['state'] not in ('created', 'queued'):
-        return
+        return False
     pending = [b['id'] for b in store.blockers(conn, card['id']) if b['state'] not in ('done', 'cancelled')]
     if not pending:
-        return
+        return False
     if not store.cas_card(conn, card, 'blocked', wait_reason=WAIT_DEPENDENCY, executor_wait=None):
         raise CardError(f"card {card['id']} changed concurrently")
     store.event(conn, card['id'], 'dependency_wait', {'blockers': pending}, actor=actor)
+    return True
 
 
 def add_blocker(conn, card_id, blocker_id, actor='secretary'):
@@ -809,6 +818,8 @@ def link_parent(conn, card, epic_id, optional, actor, now):
                             SELECT 1 FROM ancestors WHERE id=?""", (epic_id, card['id'])).fetchone()
     if cycle:
         raise CardError(f"epic {epic_id} already descends from {card['id']}; the link would close a cycle")
+    if not optional and waits_for(conn, card['id'], epic_id):
+        raise CardError(f"card {card['id']} already depends on epic {epic_id}; the link would close a cycle")
     data = {'child': card['id'], 'epic': epic_id, 'optional': bool(optional)}
     if current is None:
         conn.execute("INSERT INTO links(card_id,kind,target_id,created_at,optional) VALUES(?,'parent',?,?,?)",
@@ -1222,6 +1233,26 @@ def run_open(conn, card):
     ended = ','.join('?' * len(store.FINISHED_RUN))
     return conn.execute(f"SELECT 1 FROM runs WHERE card_id=? AND (status IN ('starting','running') "
                         f'OR (handled=0 AND status IN ({ended})))', (card['id'], *store.FINISHED_RUN)).fetchone() is not None
+
+
+def brief(conn, card_id, alive=liveness.alive, cgroup_root=liveness.CGROUP_ROOT):
+    """The card as the MCP tool `hive_show` reads it, a few KiB plus its result and one report however long its history
+    is: the card's state, `counts` of its rows by table, and in `runs` its newest run with a report. None for no card."""
+    c = conn.execute('SELECT * FROM cards WHERE id=?', (card_id,)).fetchone()
+    if c is None:
+        return None
+    out = {k: c[k] for k in ('id', 'title', 'kind', 'state', 'round', 'wait_reason', 'block_reason', 'result',
+                             'created_at', 'updated_at', 'finished_at')}
+    out.update(two_facts(conn, c, alive, cgroup_root))
+    out['counts'] = {t: conn.execute(f'SELECT count(*) FROM {t} WHERE card_id=?', (card_id,)).fetchone()[0]
+                     for t in ('runs', 'gates', 'events')}
+    out['counts']['instances'] = conn.execute("SELECT count(*) FROM links WHERE target_id=? AND kind='series'",
+                                              (card_id,)).fetchone()[0]
+    reported = (dict(r) for r in conn.execute(
+        """SELECT id, round, role, vendor, status, outcome, started_at, ended_at, report FROM runs
+           WHERE card_id=? AND report IS NOT NULL ORDER BY id DESC""", (card_id,)) if r['report'].strip())
+    out['runs'] = list(itertools.islice(reported, 1))
+    return out
 
 
 def two_facts(conn, card, alive, cgroup_root):

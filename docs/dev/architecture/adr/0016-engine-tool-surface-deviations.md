@@ -53,7 +53,8 @@ which is not an engine tool.
 | `write_file`, `patch` and `search_files` open a FIFO, a device or a socket they are given | `tools/file_operations.py` `write_file`, `patch_replace`, `search` | The open of a FIFO without another end never returns, and no interrupt ends it. The engine refuses everything that is not a regular file with `read_file`'s `not a regular file` text; a missing file stays allowed for `write_file`. |
 | V4A header paths found by a multi-line pattern over the whole patch, written back into the patch text and parsed again | `tools/file_tools.py` `patch_tool`, `_rewrite_v4a_patch_paths_for_host`; `agent/tool_dispatch_helpers.py` `_extract_file_mutation_targets` | The engine matches each header on its own line, in the tool and in the batch planner, and resolves the paths it parsed. Parsing the rewritten `*** Move File: <src> -> <dst>` again splits at the first `->`, so a working directory whose path holds `->` cuts the source short. The reference pattern lets the whitespace after `File:` cross a line break, so a header with an empty path takes the next line as its path for the `..` refusal, the reported paths and the rewrite, and the parse then answers `Operation with empty file path`; the engine resolves the empty path to the working directory, and its batch planner holds no path for that header. |
 | The per-path lock around a `patch` and the note that verification evidence of the workspace is stale | `tools/file_state.py` `lock_path`, `tools/file_tools.py` `_mark_verification_stale` | The batch planner never runs a writer together with a call on an overlapping path, the engine runs no sibling agents, and it keeps no verification evidence. |
-| Document conversion in `read_file` (notebooks, Office, PDF, EPUB) and the hand-off of images to `vision_analyze` | `tools/file_tools.py` `read_file_tool`, `tools/read_extract.py`, `tools/file_operations.py` `read_file` | No converters in the engine binary (ADR-0010 budgets); `vision_analyze` is not an engine tool. The `read_file` description and its binary refusal keep the reference texts that name both; a document is read as text or refused as binary. |
+| Document conversion in `read_file`: notebooks, `.docx` and `.xlsx` by extractors of its own; PDF, old Office, OpenDocument, RTF and EPUB by the package anydoc, installed at the first use | `tools/read_extract.py`, `tools/file_tools.py` `read_file_tool` | No converters in the engine binary (ADR-0010 budgets), and nothing is installed at run time. Only a PDF is converted, by poppler's `pdftotext` when it is on `PATH` (section 16). An Office, OpenDocument or EPUB file is refused as binary, and the refusal says how to read it in `terminal`; a notebook and RTF are read as their source. The `read_file` description names only what works on the machine. Until 2026-12-28 it kept the reference's promise of all these formats, and a PDF was refused in 20 turns of 20. |
+| The hand-off of images to `vision_analyze` | `tools/file_tools.py` `read_file_tool`, `tools/file_operations.py` `read_file` | `vision_analyze` is not an engine tool. The `read_file` description and its refusal of other binary files keep the reference texts that name it. |
 | `read_file` without `limit` reads 500 lines | `tools/file_tools.py` `_handle_read_file` | The handler passes 500 when the field is absent, below the default of 2000 that the schema advertises and `read_file_tool` declares; the engine applies the advertised 2000. |
 | The read path through the terminal backend: `sed`, `cut`, `wc` and `base64` over the shell, `_strip_terminal_fence_leaks` on what comes back, `ls` for the not-found suggestions | `tools/file_operations.py` `read_file`, `_sample_file_bytes`, `_try_read_utf16`, `_suggest_similar_files` | The engine reads the file itself, so its bytes reach the model without fence or OSC stripping. The suggestions look at the first 50 names in byte order where `ls` sorts by the locale's collation, so names with equal scores can come in another order. |
 | A unicode-equivalent spelling of a missing file name (NFC/NFD, narrow no-break space, curly quotes) is read instead | `tools/file_operations.py` `_unicode_variant_match` | Needs Unicode normalisation tables the engine binary does not carry (ADR-0010 budgets); such a path is reported as not found with similar names. |
@@ -106,9 +107,15 @@ segment: at most 8 worker threads, a 420 s deadline, results in call order. Thes
 - Hidden entries below the searched path and symlinks are skipped as ripgrep does by default;
   `.gitignore` files are not read.
 - A pattern with `\n` is not switched to multiline mode, so it matches no line.
-- A search stops after 32 MiB of file content or 20,000 directory entries instead of the 60 s
-  timeout of the reference. The result then carries `"truncated": true` and
-  `"limit_reason": "scan_limit"` where the reference sets `"search_timeout"`.
+- A search stops after 32 MiB of file content, 200,000 directory entries or 20 s instead of the
+  60 s timeout of the reference, and before a directory with which it would hold more than 20,000
+  entries in memory, those of the directories above it included. Until 2026-12-28 20,000 was the
+  limit of all entries read, and a search of 50,000 notes in 84 directories ended with no match.
+  The result of a stopped search carries `"truncated": true` and `"limit_reason": "scan_limit"`
+  where the reference sets `"search_timeout"`, and a note `_incomplete`: that not everything was
+  searched, the path in name order it did not get past, the limit, and how to search the rest. The
+  hint to go on at a higher `offset` is left out unless the page is full, since no offset passes the
+  limit.
 - A line over 32 KiB is matched in pieces of that size that share 4 KiB, with a look at the
   interrupt before each, since the time of a match grows with the line and the pattern. Anchors and
   word boundaries hold for the whole line. A pattern whose match may be longer than 4 KiB (`.*`,
@@ -181,6 +188,7 @@ matched up to them or not at all. `\s` and `\S` are Python's.
 | Text | Upstream | Why |
 |---|---|---|
 | The hint of exit code 124 ends after `Raise timeout= (foreground max 600s).` | `tools/terminal_hints.py` `_EXIT_CODE_HINTS` | Its closing clause `or run it with background=true and notify_on_complete=true` points to parameters the engine ignores (section 1), as the clause left out of the timeout error does; a model following it reruns the command in the foreground. |
+| A successful `gh issue list` without `comments` in its command, and without a `gh issue view` beside it, gets a hint: the one `gh issue list --json number,title,body,comments` call with an explicit `--limit` that reads what `gh issue view` would read issue by issue, and what that call leaves out | none | Measured on 2026-12-28: in 11 of 20 turns that summed up 15 issues, the model read them one by one, about 30 calls of `gh`. The core skills have none for GitHub. A new one would put a line into the system prompt of every install, with or without `gh`, and cost a request to open it; the hint costs nothing until the list is there, just before the calls it saves. |
 
 ### 9. Lifecycle guard
 
@@ -402,6 +410,43 @@ and `view_image` (ADR-0184).
 | `archive_search` | The owner's search order of 2026-11-21 (garden, then forest, then archive), accepted by the PO as an addition | No reference module: its name, description, parameters and answers are new text, and its tier walk and forget filter are ADR-0051 sections 5 and 6. |
 | `archive_read` | The same decision: the archive's originals are read only through the engine | No reference module: its name, description, parameters and answers are new text, and its behaviour is ADR-0051 section 6. |
 | `set_model` | The owner's request of 2026-11-25 to switch the model from inside the chat in words, not only with `/model` | No reference module: the model's own `/model <alias>`. It lists the gateway's route aliases (C4g `routes`) or stores one with the session of the turn's key, as C6 `set_route` does, so later turns run on it until `/new`; with `global` it also stores the alias as the engine's default route, as a global C6 `set_route` does (ADR-0094); only in a turn whose prompt is the owner's, and only an alias the gateway lists. |
+
+### 16. PDF files in `read_file`
+
+- A file that starts with `%PDF-` goes through poppler's `pdftotext -layout`, which the reference
+  runs only to count the pages without text. `-layout` keeps the columns of a table on one line, so
+  an amount stays beside its label. `PATH` is searched at every request and read, so an install of
+  the package counts at once.
+- The text is paged as any file: `offset` and `limit` count its lines, and each page of the document
+  starts with a line `--- page N ---`. A page without text says so in its place.
+- The reference puts its warning before the text, when at least two pages and a fifth of them, or
+  ten, are empty. The engine sends it in the field `_coverage` of every read of the file, whatever
+  the offset, and from the first page with under 20 characters on. A document without any text is an
+  error.
+- A PDF is untrusted. Its parser is a process of its own per read, with an empty environment, 20 s of
+  processor time, 256 MiB of address space (`ulimit`; without the limits it does not start) and 30 s
+  in all, and ends at an interrupt. At most 32 MiB of its text are read, as a stream: the engine
+  keeps the lines asked for and up to 13 page ranges, so neither code nor memory for PDF files is in
+  an ordinary turn.
+- Without `pdftotext` the description does not mention PDF, and the refusal names the package and a
+  way that needs no root.
+
+### 17. Walks of a whole home folder or disk (amendment of 2026-12-28)
+
+The reference runs any search the model writes. Over one week the owner's assistant spent about 40
+minutes in `find`, `du` and recursive `grep` over the whole home folder or `/`, single ones up to 135
+s, for things that lay in one known folder. The policy `wide-walk` refuses such a `terminal` command
+before it runs; the refusal names the path and says how to narrow it.
+
+- Wide are `/`, `/home`, a folder right in `/home`, `/root` and the engine's `HOME`, given as they
+  are, by `~` or `$HOME`, by a glob of all their entries, or as the working directory (`workdir`, a
+  `cd` before the command). A walk of any other folder runs as before.
+- Judged are `find`, `du`, `tree`, `fd`, `rg` with a path, `ls -R` and `grep -r`, also behind `sudo`,
+  `nice`, `timeout` and kin, in a command substitution, in `sh -c` and in a command over `ssh`. A
+  `find`, `fd` or `tree` at most three levels deep runs: it is how an unknown folder is found.
+- A walk that has to be that wide runs with the comment `# whole-tree` in the command.
+- It is a hint about time, not a safety floor: a path that a variable supplies, or a command the
+  lexer cannot read, passes.
 
 ## Consequences
 
