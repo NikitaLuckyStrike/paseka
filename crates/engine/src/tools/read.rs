@@ -1,7 +1,7 @@
 // Port: THIRD_PARTY_NOTICES.md#ref-agent
-//! `read_file`: numbered lines of a text file in pages, behind the device, special-file,
-//! binary and secret-file guards, cut to a character budget, with the dedup and repeat guards
-//! of the session's read tracker.
+//! `read_file`: numbered lines of a text file or of a PDF's text in pages, behind the device,
+//! special-file, binary and secret-file guards, cut to a character budget, with the dedup and
+//! repeat guards of the session's read tracker.
 
 use std::collections::HashSet;
 use std::fmt::Write as _;
@@ -15,6 +15,7 @@ use paseka_contracts::generated::c4g;
 use serde_json::{Map, Value, json};
 
 use super::difflib;
+use super::document::{self, PDF_MAGIC, Programs};
 use super::redact::{Flags, Redactor};
 use super::safety::read_block_error;
 use super::tracker::{Call, Region, Shared};
@@ -52,15 +53,16 @@ const SUGGESTIONS: usize = 5;
 const DESCRIPTION: &str = "Read a text file with line numbers and pagination. Use this \
 instead of cat/head/tail in terminal. Output format: 'LINE_NUM|CONTENT'. Suggests similar \
 filenames if not found. Use offset and limit for large files. Reads exceeding ~100K characters \
-are truncated on a line boundary and return a next_offset; continue with offset to read the \
-rest. Jupyter notebooks (.ipynb), Word documents (.docx), and Excel workbooks (.xlsx) are \
-auto-extracted to readable text; PDF, legacy Office (.doc/.ppt/.xls), OpenDocument, RTF, and \
-EPUB convert too when the optional anydoc converter is available (auto-installed on first use \
-where installs are permitted). PDF conversion reads the text layer only: scanned/image pages \
-yield no text, and when many pages come back empty the output ends with an EXTRACTION COVERAGE \
-WARNING listing the affected pages \u{2014} follow its instructions (render pages with pdftoppm \
-and inspect via vision_analyze, or OCR) instead of treating the extraction as complete. NOTE: \
-Cannot read images or other binary files \u{2014} use vision_analyze for images.";
+are truncated on a line boundary and return a next_offset; continue with offset to read the rest.";
+/// Follows [`DESCRIPTION`] while `pdftotext` is on `PATH`.
+const PDF_DESCRIPTION: &str = " PDF files are read as text, each page after a line '--- page N \
+---'; offset and limit count the lines of that text. That is the text layer only: scanned pages \
+have none, and _coverage lists them \u{2014} follow it instead of treating the text as complete.";
+/// The end of the description.
+const OTHER_DESCRIPTION: &str = " Jupyter notebooks (.ipynb) and RTF are shown as their source. \
+Office files (.docx, .xlsx, .pptx, .doc, .xls, .ppt), OpenDocument and EPUB are not converted: \
+the error says how to read them in terminal. NOTE: Cannot read images or other binary files \
+\u{2014} use vision_analyze for images.";
 
 const BLOCKED_DEVICE_PATHS: [&str; 12] = [
     "/dev/zero",
@@ -141,17 +143,19 @@ const MAGIC: [(&[u8], &str); 24] = [
 const ISO_MEDIA: &str = "ISO media container (MP4/MOV family)";
 
 /// `read_file`; `redactor` masks secrets in the text it returns, `tracker` holds the session's
-/// dedup stamps and repeat counter.
+/// dedup stamps and repeat counter, `programs` finds the converter of PDF files.
 pub(super) struct ReadFile {
     pub(super) redactor: Redactor,
     pub(super) tracker: Shared,
+    pub(super) programs: Programs,
 }
 
 impl Tool for ReadFile {
     fn definition(&self) -> c4g::Tool {
+        let pdf = self.programs.pdftotext().map_or("", |_| PDF_DESCRIPTION);
         c4g::Tool {
             name: READ_FILE.into(),
-            description: DESCRIPTION.into(),
+            description: [DESCRIPTION, pdf, OTHER_DESCRIPTION].concat(),
             input_schema: object_schema(
                 json!({
                     "path": text_arg("Path to the file to read (absolute, relative, or ~/path)"),
@@ -215,10 +219,13 @@ impl Tool for ReadFile {
             };
         }
         if has_binary_extension(&resolved.to_string_lossy()) {
+            let ext = suffix(&resolved);
+            let instead = self
+                .programs
+                .other_way(&ext)
+                .unwrap_or("Use vision_analyze for images, or terminal to inspect binary files.");
             return Output::error(format!(
-                "Cannot read binary file '{path}' ({}). Use vision_analyze for images, or \
-                 terminal to inspect binary files.",
-                suffix(&resolved)
+                "Cannot read binary file '{path}' ({ext}). {instead}"
             ));
         }
         if let Some(error) = read_block_error(&resolved) {
@@ -230,7 +237,13 @@ impl Tool for ReadFile {
             return answer;
         }
 
-        let result = read_text(&expand_home(path), &target, ctx.cwd, offset, limit);
+        let result = read_text(
+            &expand_home(path),
+            &target,
+            ctx,
+            (offset, limit),
+            &self.programs,
+        );
         let is_error = result.error.is_some();
         let mut fields = self.render(result, offset, limit);
 
@@ -375,6 +388,8 @@ struct ReadResult {
     file_size: u64,
     truncated: bool,
     hint: Option<String>,
+    /// What the text of a PDF lacks.
+    coverage: Option<String>,
     is_binary: bool,
     error: Option<String>,
     similar_files: Vec<String>,
@@ -398,6 +413,9 @@ impl ReadResult {
         if let Some(hint) = &self.hint {
             fields.push(("hint", json_str(hint)));
         }
+        if let Some(coverage) = &self.coverage {
+            fields.push(("_coverage", json_str(coverage)));
+        }
         fields.push(("is_binary", self.is_binary.to_string()));
         fields.push(("is_image", "false".into()));
         if let Some(error) = &self.error {
@@ -412,16 +430,22 @@ impl ReadResult {
 }
 
 /// Lines `offset` to `offset + limit - 1` of the file at `target`, numbered, which the model
-/// named `shown`.
-fn read_text(shown: &str, target: &Path, cwd: &Path, offset: usize, limit: usize) -> ReadResult {
+/// named `shown`; those of a PDF are lines of its text.
+fn read_text(
+    shown: &str,
+    target: &Path,
+    ctx: Context<'_>,
+    (offset, limit): (usize, usize),
+    programs: &Programs,
+) -> ReadResult {
     let Ok(meta) = fs::metadata(target) else {
-        return suggest_similar(shown, cwd);
+        return suggest_similar(shown, ctx.cwd);
     };
     if !meta.is_file() {
         return ReadResult::error(not_regular(shown));
     }
     let Ok(mut file) = File::open(target) else {
-        return suggest_similar(shown, cwd);
+        return suggest_similar(shown, ctx.cwd);
     };
     let file_size = meta.len();
     let failed = |e: io::Error| ReadResult::error(format!("Failed to read file: {e}"));
@@ -429,23 +453,50 @@ fn read_text(shown: &str, target: &Path, cwd: &Path, offset: usize, limit: usize
     if let Err(e) = (&mut file).take(SAMPLE_BYTES).read_to_end(&mut sample) {
         return failed(e);
     }
+    let end_line = offset.saturating_add(limit - 1);
+    let refused = |error: String| ReadResult {
+        is_binary: true,
+        file_size,
+        error: Some(error),
+        ..ReadResult::default()
+    };
+    if sample.starts_with(PDF_MAGIC) {
+        let Some(pdftotext) = programs.pdftotext() else {
+            return refused(format!(
+                "{} {}",
+                describe_binary(&sample, file_size),
+                document::NO_PDFTOTEXT
+            ));
+        };
+        let lines = (offset, end_line);
+        return match document::pdf(&pdftotext, &realpath(target), lines, ctx.interrupt) {
+            Ok(text) => ReadResult {
+                coverage: text.warning,
+                ..numbered(&text.page, offset, end_line, file_size)
+            },
+            Err(e) => refused(e),
+        };
+    }
     let ext = splitext(basename(shown)).1.to_lowercase();
     if BINARY_EXTENSIONS.contains(&ext.as_str()) || likely_binary(&sample) {
         if let Some(result) = read_utf16(target, &ext, offset, limit, file_size) {
             return result;
         }
-        return ReadResult {
-            is_binary: true,
-            file_size,
-            error: Some(describe_binary(&sample, file_size)),
-            ..ReadResult::default()
-        };
+        let kind = describe_binary(&sample, file_size);
+        return refused(match programs.other_way(&ext) {
+            Some(instead) => format!("{kind} {instead}"),
+            None => kind,
+        });
     }
-    let end_line = offset.saturating_add(limit - 1);
     let page = match file.rewind().and_then(|()| page(file, offset, end_line)) {
         Ok(page) => page,
         Err(e) => return failed(e),
     };
+    numbered(&page, offset, end_line, file_size)
+}
+
+/// Lines `offset` to `end_line` of a file of `file_size` bytes, numbered, from its `page`.
+fn numbered(page: &Page, offset: usize, end_line: usize, file_size: u64) -> ReadResult {
     let mut text = String::from_utf8_lossy(&page.bytes).into_owned();
     if offset == 1
         && let Some(rest) = text.strip_prefix('\u{feff}')
@@ -494,16 +545,16 @@ fn read_text(shown: &str, target: &Path, cwd: &Path, offset: usize, limit: usize
 
 /// The lines of a page, each cut to [`LINE_CLAMP_BYTES`] and newline-terminated, and what the
 /// whole file holds.
-struct Page {
+pub(super) struct Page {
     bytes: Vec<u8>,
     /// Newlines in the whole file.
     newlines: usize,
     last_byte: Option<u8>,
 }
 
-/// Reads the whole file once, keeping lines `offset..=end_line`.
-fn page(file: File, offset: usize, end_line: usize) -> io::Result<Page> {
-    let mut reader = BufReader::with_capacity(64 * 1024, file);
+/// Reads the whole `source` once, keeping lines `offset..=end_line`.
+pub(super) fn page(source: impl io::Read, offset: usize, end_line: usize) -> io::Result<Page> {
+    let mut reader = BufReader::with_capacity(64 * 1024, source);
     let mut page = Page {
         bytes: Vec::new(),
         newlines: 0,

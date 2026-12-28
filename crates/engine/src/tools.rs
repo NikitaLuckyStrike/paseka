@@ -6,6 +6,7 @@ pub(crate) mod archive;
 mod batch;
 pub mod connectors;
 mod difflib;
+mod document;
 mod files;
 mod forget;
 mod fuzzy;
@@ -338,6 +339,7 @@ impl Registry {
             Box::new(read::ReadFile {
                 redactor,
                 tracker: tracker.clone(),
+                programs: document::Programs(std::env::var_os("PATH")),
             }),
             Box::new(files::WriteFile {
                 tracker: tracker.clone(),
