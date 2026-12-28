@@ -92,15 +92,16 @@ the lines go are as below.
 ### 4. `garden_propose`
 
 - Registered only when `garden.socket` is set. Input: C2 `GardenProposeInput` (`fact`, `entity`,
-  `source_ref`, each required and not blank) and the optional `author`, `owner` for what the owner
-  said themself or `assistant` for the assistant's own conclusion or guess. Another `author` is an
-  error of the call.
+  `source_ref`, each required and not blank) and the optional `author`: `owner` for what the owner
+  said themself, `document` for what the assistant read in a document, a letter or a page, or
+  `assistant` for the assistant's own conclusion or guess. Another `author` is an error of the call.
 - The source of the fact follows who stated it, not the turn it was recorded in. The candidate
   goes to C7 `propose` with `source_kind` `owner` only for `author` `owner` in a top-level owner
-  turn (the owner's input on the main channel, `Origin::TopLevelOwner`). Without `author`, for
-  `assistant` and in any other turn it is `agent`: a guess of the assistant, an event's text or a
-  side channel must not be able to write at the owner's rank. No other field
-  is set: no `pin`, which the owner sets through the garden's own clients, and no `private`.
+  turn (the owner's input on the main channel, `Origin::TopLevelOwner`), and with `raw` for
+  `document` in such a turn. Without `author`, for `assistant` and in any other turn it is `agent`:
+  a guess of the assistant, an event's text or a side channel must not be able to write at the
+  owner's rank. No other field is set: no `pin`, which the owner sets through the garden's own
+  clients, and no `private`.
 - A `seeded` answer is `success`, `status`, `ref` (the record's `seed:<seq>`, which `forget`
   takes) and a `note` that the record is unprocessed and the night review decides. With
   `conflicts_with` it also says that the record conflicts with that fact until the night's

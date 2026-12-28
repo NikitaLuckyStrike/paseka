@@ -51,8 +51,8 @@ documents only by path. Ask what to do with a file only when his intent is reall
    `2026-03-02_water-utility_invoice_march.pdf`: the document's own date, lowercase, hyphens, no
    spaces, the original extension. Never overwrite; add `_2` for a second file of the same name.
 3. Record it in the garden with garden_propose: one fact per call naming the document, whose it
-   is, its key date and where the file is kept, with source_ref the message. Example: "Car
-   insurance policy with <insurer>, valid until 2027-01-31, file
+   is, its key date and where the file is kept, with source_ref the message and author document.
+   Example: "Car insurance policy with <insurer>, valid until 2027-01-31, file
    2026-01-30_insurer_policy_car.pdf in the documents archive".
 4. Secrets never go into the garden or into file names: no passwords, PINs, CVV codes, full card
    numbers or recovery codes read from a screenshot. Say the secret exists and ask the owner to

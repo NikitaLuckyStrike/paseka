@@ -38,9 +38,10 @@ const PROPOSE_DESCRIPTION: &str = "Propose a fact for the garden when the owner 
     unprocessed record; the garden's night review checks it against what the garden holds and \
     decides. One self-contained fact per call, about one entity, naming who or what it is \
     about and its date when there is one, with source_ref saying where it comes from (for \
-    example the message) and author saying who stated it, owner or assistant. Phone numbers, \
-    e-mail and street addresses are ordinary facts: propose them as text. Never put a password, \
-    token or card number into a fact: say only that the secret exists and where it is kept.";
+    example the message) and author saying who stated it, owner, document or assistant. Phone \
+    numbers, e-mail and street addresses are ordinary facts: propose them as text. Never put a \
+    password, token or card number into a fact: say only that the secret exists and where it is \
+    kept.";
 
 /// `garden_search` over the garden of `garden`.
 pub struct GardenSearch {
@@ -110,8 +111,9 @@ impl super::Tool for GardenSearch {
     }
 }
 
-/// `garden_propose` of one turn over the garden of `garden`; the candidate's source is the
-/// owner only for `author` `owner` in a top-level owner turn, else the agent.
+/// `garden_propose` of one turn over the garden of `garden`; in a top-level owner turn the
+/// candidate's source is the owner for `author` `owner` and raw material for `document`, else it is
+/// the agent.
 pub struct GardenPropose {
     garden: garden::Client,
     origin: Origin,
@@ -131,10 +133,12 @@ impl GardenPropose {
             }
             Ok(value.to_owned())
         };
+        let owner_turn = self.origin == Origin::TopLevelOwner;
         let source_kind = match args.opt_str("author")? {
-            Some("owner") if self.origin == Origin::TopLevelOwner => c7::SourceKind::Owner,
-            None | Some("owner" | "assistant") => c7::SourceKind::Agent,
-            Some(_) => return Err("author must be owner or assistant".into()),
+            Some("owner") if owner_turn => c7::SourceKind::Owner,
+            Some("document") if owner_turn => c7::SourceKind::Raw,
+            None | Some("owner" | "document" | "assistant") => c7::SourceKind::Agent,
+            Some(_) => return Err("author must be owner, document or assistant".into()),
         };
         let request = c7::ProposeRequest {
             fact: text("fact")?,
@@ -208,8 +212,8 @@ impl super::Tool for GardenPropose {
                     "entity": text_arg("The person, place, event, item, preference or visit the fact is about, by name."),
                     "source_ref": text_arg("Where the fact comes from: the owner's message, a document, a URL."),
                     "author": choice_arg(
-                        &["owner", "assistant"],
-                        "Who stated the fact: owner only when the owner said it themself, assistant for your own conclusion or guess (default: assistant)."
+                        &["owner", "document", "assistant"],
+                        "Who stated the fact: owner only when the owner said it themself, document when you read it in a document, a letter or a page, assistant for your own conclusion or guess (default: assistant)."
                     )
                 }),
                 &["fact", "entity", "source_ref"],
