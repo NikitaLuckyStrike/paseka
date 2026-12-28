@@ -711,10 +711,10 @@ The whole record is in `archive/`; what holds of it:
 - Decision 5: `paseka-tg` answers `/bug`, `/feedback` and `/insights` by running `paseka-feedback`
   on a thread of its own, never as a turn. A `/bug` attaches to the newest turn before it.
 - Decision 6: `paseka-feedback draft` asks the engine over C6 `draft_bug_report`. The engine sends
-  one request with no tools and at most 800 output tokens, the session's last messages wrapped as a
-  record of data (at most 2,000 characters each, 24,000 in all), retried once; the answer must hold
-  a JSON story, else the report is "not drafted". It journals nothing and sends nothing to the
-  channel.
+  one request with no tools and at most 800 output tokens, the session's last messages, background
+  events left out, wrapped as a record of data (at most 2,000 characters each, 24,000 in all),
+  retried once; the answer must hold a JSON story, else the report is "not drafted". It journals
+  nothing and sends nothing to the channel.
 - Decision 7: an owner's reaction on one of the bot's messages is also a mark. It attaches to the
   newest turn before it, and still wakes the agent.
 - Decision 8: a new field or kind is named in both allowlists, `events::project` and the crate's

@@ -421,7 +421,10 @@ decision.
   the current session's live messages are left out, as in `session_search`, and forgotten ones
   never appear.
 - The archive tier is C10 `search` with the query, the limit and every filter; `source`, `who`
-  and `kind` narrow only this tier. Its hits pass the forget filter of section 5. An answer with
+  and `kind` narrow only this tier. Its hits pass the forget filter of section 5. An entry shows
+  its author by `night::inventory::author`: a background event is `event`, also one stored as
+  `user`, and `who` `user` leaves such an event out, a hit left with no entry being neither shown
+  nor lifted; `who` `event` finds only events stored under that name. An answer with
   `synced: false` carries a line saying that recent dialogue may be missing. An unset
   `memory.socket` or a failed call fails the tool call, naming why and that the garden and the
   history found nothing.
@@ -435,9 +438,10 @@ why.
 The two tools and their texts are owner-designed additions, not ports (ADR-0016 section 15).
 
 Lifting: every archive hit `archive_search` returns is written into the seedbed through the
-seedbed's write method, C7 `propose` (ADR-0055 sections 2 and 6), with `source_kind` `raw`,
-`source_ref` `archive:<id>`, `observed_at` the item's `at`, `fact` its text bounded to 1,200
-characters (the reference's bookend bound) and no `entity`. The seedbed's storage, idempotence
+seedbed's write method, C7 `propose` (ADR-0055 sections 2 and 6), with `source_kind` `agent` when
+every entry shown for it is by the assistant or an event, else `raw`, `source_ref`
+`archive:<id>`, `observed_at` the item's `at`, `fact` its text bounded to 1,200 characters (the
+reference's bookend bound) and no `entity`. The seedbed's storage, idempotence
 and processing are ADR-0055's. A hit dropped by the forget filter is not lifted. The answer gives
 each lifted hit its record's ref `seed:<seq>`, the ref `forget` takes. A hit the garden refuses,
 a failed call (which leaves the hits after it unlifted too) or an unset `garden.socket` keeps the

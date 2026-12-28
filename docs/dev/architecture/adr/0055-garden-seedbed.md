@@ -120,7 +120,7 @@ Rejected:
 "remember this" and corrections through `garden_propose` (`source_kind: owner`), what the agent
 found and task results (`agent`), the second level's answers to a miss (`internet`, ADR-0047
 section 5), rechecks of expired facts (the source's kind, ADR-0047 section 6), and archive hits
-lifted by the engine (`raw`, section 6). `propose` now:
+lifted by the engine (`raw`, or `agent` for the agent's own lines, section 6). `propose` now:
 
 1. runs the edge's refusal screen, unchanged (an empty text or `source_ref`, an empty `entity` when
    one is given, a blank `attribute`, an inverted interval, an unknown domain, a `never_cache`
@@ -322,7 +322,8 @@ Rejected:
   `{fact: <text bounded to 1,200 characters>, source_ref: "archive:<id>", source_kind: "raw",
   observed_at: <the item's at>}` without `entity`: ADR-0051's source `archive` is the kind `raw`,
   since the archive holds raw material (ADR-0051 section 2) and ranks as raw at the night's
-  reconciliation, and the ref names the archive. `ProposeRequest.entity` becomes optional
+  reconciliation, and the ref names the archive. A hit only the assistant or an event wrote is
+  `source_kind: "agent"` instead (ADR-0051 section 6). `ProposeRequest.entity` becomes optional
   (section 7) because a hit names no entity. A repeated lift of the same hit is idempotent
   (section 2), and the record's own ref `seed:<seq>`, never `archive:<id>`, is what `forget`
   marks, so the archive stays untouched (12:39 in ADR-0051). ADR-0051 section 6 is amended in
