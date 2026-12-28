@@ -10,6 +10,7 @@ use paseka_contracts::generated::c7::{Fact, SearchRequest};
 
 use super::Error;
 use super::memory::{FRAME, entries, render_framed};
+use crate::goals::one_line;
 use crate::{garden, zone};
 
 /// The garden's default `garden.core_char_limit` (ADR-0047 section 4).
@@ -241,11 +242,6 @@ fn introduction(marked: bool) -> String {
          that may bear on this message, best match first. Use them directly{except}; \
          garden_search finds more.{guesses}"
     )
-}
-
-/// `text` with every run of whitespace as one space.
-fn one_line(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// The date of a Unix time, `YYYY-MM-DD`.
