@@ -66,6 +66,56 @@ fn text_of(kind: &str) -> String {
     .expect(kind)
 }
 
+/// The model text of the hive event of `kind` whose card is of `class`.
+fn text_of_card(kind: &str, class: &str) -> String {
+    let payload = json!({"source": "hive", "card_id": "h_0000cafe", "card_class": class,
+        "state": "done", "goal": "Which files changed?", "next_actor": "secretary",
+        "text": "Two files changed.", "text_truncated": false})
+    .to_string();
+    let packet = json!({"id": "ev-1", "kind": kind, "mac": "ab".repeat(32), "payload": payload,
+        "source_ts": 1_767_225_600, "trust": "untrusted-source-data", "version": 1});
+    model_text(&row(
+        "ev-1",
+        &"cd".repeat(32),
+        packet.to_string().as_bytes(),
+    ))
+    .expect(kind)
+}
+
+#[test]
+fn the_result_of_a_detached_owner_turn_is_told_at_once_and_starts_no_work() {
+    let text = text_of_card("task_result", "turn");
+    for line in [
+        "This is the answer of your own earlier turn to the owner, NOT a new request and NOT a task to check",
+        "Tell them now, in this one reply, in your own words and in the light of everything said here since",
+        "take what they corrected or cancelled meanwhile into account",
+        "Start no work: do not check, repeat or continue what that turn did.",
+        "Every tool but react_to_message is refused in this turn",
+        "say plainly what is done, what is not and why; never claim more than `text` says",
+        "When the owner already has all of it, return exactly NO_REPLY_DONE",
+        "An emoji reaction is allowed only to the verified original owner request",
+    ] {
+        assert!(text.contains(line), "{line}: {text}");
+    }
+    assert!(!text.contains("durable task status/result"), "{text}");
+}
+
+#[test]
+fn a_card_of_another_class_and_a_question_of_a_detached_turn_keep_the_task_policy() {
+    for (kind, class) in [
+        ("task_result", "owner_task"),
+        ("task_result", "series_run"),
+        ("task_blocked", "turn"),
+    ] {
+        let text = text_of_card(kind, class);
+        assert!(
+            text.contains("This is a durable task status/result"),
+            "{kind} of {class}: {text}"
+        );
+        assert!(!text.contains("Start no work"), "{kind} of {class}: {text}");
+    }
+}
+
 #[test]
 fn a_due_reminder_or_alert_is_sent_or_withdrawn_only_through_the_tool() {
     let due = text_of("reminder_due");

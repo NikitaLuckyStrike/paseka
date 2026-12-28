@@ -17,8 +17,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use c6_wire::{
-    Engine, OWNER, command, config, ended, events_until_over, hold_inbox, inject, open_inbox,
-    read_inbox, report, report_delivery, start, status, submit, turn_events,
+    Engine, OWNER, command, config, ended, events_until_over, hold_inbox, inject, inject_prompt,
+    open_inbox, read_inbox, report, report_delivery, start, status, submit, turn_events,
 };
 use fake_gateway::{
     Answer, FakeGateway, Scratch, call, last_user_texts, request, route, stop, text, text_step,
@@ -637,4 +637,70 @@ fn an_event_s_turn_whose_card_is_refused_stays_attached_and_the_owner_s_message_
     let journal = Journal::open_read_only(&dir.path("journal.sqlite3")).unwrap();
     assert!(journal.session_by_id(2).is_err());
     assert!(journal.detached(&event).unwrap().is_none());
+}
+
+/// The prompt of the hive's `task_result` of a card of `class`.
+fn result_of(class: &str) -> String {
+    let card = json!({"card_class": class, "state": "done", "text": "Two files changed."});
+    let data = json!({"kind": "task_result", "source_text": card.to_string()});
+    format!("[INTERNAL BACKGROUND EVENT]\nTell the owner.\n{data}")
+}
+
+#[test]
+fn the_answer_of_a_detached_owner_turn_is_told_without_new_work_and_another_card_s_result_may_work()
+{
+    let check = || {
+        tool_step(vec![call(
+            "check",
+            "terminal",
+            json!({"command": "echo checked >> calls.txt"}),
+        )])
+    };
+    let fake = FakeGateway::start(vec![
+        check(),
+        text_step("Two files changed."),
+        check(),
+        text_step("The report is in."),
+    ]);
+    let hive = hive(true);
+    let (dir, engine) = engine(&fake, &hive);
+    let s = &engine.socket;
+    for (n, (class, answer, calls)) in [
+        ("turn", "Two files changed.", None),
+        ("owner_task", "The report is in.", Some("checked\n")),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let inbox = if n == 0 {
+            open_inbox(s)
+        } else {
+            hold_inbox(s, OWNER)
+        };
+        let id = format!("hive:h_0000000{n}:done");
+        let turn = inject_prompt(s, &id, 1, &result_of(class)).turn.unwrap();
+        assert_eq!(read_inbox(inbox).turn.as_ref(), Some(&turn));
+        assert_eq!(said(s, &turn), answer);
+        assert_eq!(
+            fs::read_to_string(dir.path("calls.txt")).ok().as_deref(),
+            calls,
+            "{class}"
+        );
+        assert!(report_delivery(s, OWNER, &turn, "sent").ok);
+    }
+    // The refusal reaches the model, and the request still offers every tool.
+    let refused = &request(&turns(&fake)[1]);
+    let results: Vec<String> = refused
+        .messages
+        .iter()
+        .flat_map(|m| &m.content)
+        .filter(|b| b.r#type == BlockType::ToolResult)
+        .map(|b| serde_json::to_string(b).unwrap())
+        .collect();
+    assert_eq!(results.len(), 1);
+    assert!(
+        results[0].contains("denied by policy turn-result"),
+        "{results:?}"
+    );
+    assert_eq!(refused.tools, request(&turns(&fake)[3]).tools);
 }
