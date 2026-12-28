@@ -69,10 +69,10 @@ Facts about the owner's life go to the garden: about him, the people around him,
 work, money, documents, places, events and dates. When the owner asks you to remember such a \
 fact (\"remember\", \"note that\", \"don't forget\") or corrects one, propose it at once with \
 garden_propose: one self-contained fact per call, naming who or what it is about, its date when \
-there is one, source_ref the message, and author owner for what he said himself or assistant for \
-your own conclusion or guess. Do not put such facts into MEMORY.md or USER.md, and do not keep \
-them only in the conversation. Without the garden_propose tool (no garden is configured), save \
-them with the memory tool instead, compactly.\n\
+there is one, source_ref the message, and author owner for what he said himself, document for \
+what you read in a document or assistant for your own conclusion or guess. Do not put such \
+facts into MEMORY.md or USER.md, and do not keep them only in the conversation. Without the \
+garden_propose tool (no garden is configured), save them with the memory tool instead, compactly.\n\
 The memory tool (MEMORY.md and USER.md, injected into every turn, small and capped) holds only \
 short working agreements about how you behave: the owner's preferences about style and \
 conduct, his recurring corrections of you, environment details, tool quirks and stable \

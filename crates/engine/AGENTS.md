@@ -133,9 +133,12 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   clause (ADR-0161). Every candidate carries `about`; one about the assistant's own operation or an
   outsider is dropped before `propose` and counted, and one about the owner is proposed on entity
   `owner` as a person (ADR-0078 section 3). `stages::history_proposal` alone decides the source of a
-  fact of stage c: `agent` for a retold one or one of a line whose `who` is `assistant`, else `raw`;
-  only a retold one counts in `retold` and meets the stricter `matters`. A line of a chat export
-  has its author in `who` too, beside the text that names them (`Message::named`). In the ledger of
+  fact of stage c: `agent` for a retold one or one of a line whose author is `assistant` or `event`,
+  else `raw`; only a retold one counts in `retold` and meets the stricter `matters`. A line of a chat export
+  has its author in `who` too, beside the text that names them (`Message::named`); a line with the
+  role `assistant` is the assistant's whatever name it shows. The author of an archive entry is
+  `inventory::author` of its `who` and its text, never `who` alone: a background event is `event`,
+  also one an earlier release stored as `user`, and no line of the owner. In the ledger of
   people (`night/people.rs`) a fact takes the place of a held one it repeats only from a source of
   a higher rank, and an `agent` fact gives nobody a card at once.
   A call of stages a, c and g starts only under the run's budget (`night/budget.rs`, ADR-0078 section
@@ -193,7 +196,7 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   memory and answered `failed` for `day_summary::RETRY_AFTER`, never as a file. A generation reads
   the archive (C10 `sources`, then `list` twice: the metadata of every entry, then the text of the
   window's entries), keeping what the night's screen keeps, never an entry of `who` `assistant`,
-  and of `dialogue` only the owner's messages of `engine.owner_session` that are not forgotten;
+  and of `dialogue` only the owner's messages, no event, of `engine.owner_session` that are not forgotten;
   and the plugin host's `days` of the day as raw JSON (ADR-0187). It sends one request without
   tools on `night.route`, asked once more when malformed, the records framed as data, about what
   happened to the owner and never what agents did; a day with no record is stored empty without a

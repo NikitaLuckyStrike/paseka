@@ -341,7 +341,7 @@ impl super::Tool for ArchiveSearch {
                 json!({
                     "query": text_arg("Words to look for in every tier."),
                     "source": text_arg("Forest and archive: summaries and items of this source, dialogue or a connector's name."),
-                    "who": text_arg("Archive only: items with this author (user or assistant in the dialogue)."),
+                    "who": text_arg("Archive only: items with this author (user, assistant or event in the dialogue)."),
                     "kind": text_arg("Archive only: items of this media type."),
                     "since": text_arg("Only forest summaries, history messages and archive items not before this UTC time, RFC 3339 or YYYY-MM-DD."),
                     "until": text_arg("Only forest summaries, history messages and archive items not after this UTC time, RFC 3339 or YYYY-MM-DD."),

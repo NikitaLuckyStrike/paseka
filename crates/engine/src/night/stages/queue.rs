@@ -1189,7 +1189,9 @@ impl Night<'_> {
                 Shape::Message => messages.push(Message {
                     seq: entry.seq,
                     id: entry.id.clone(),
-                    who: entry.who.clone().unwrap_or_default(),
+                    who: inventory::author(entry.who.as_deref(), &entry.text)
+                        .unwrap_or_default()
+                        .to_owned(),
                     named: false,
                     at: entry.at,
                     saved: None,
@@ -1442,7 +1444,8 @@ fn take(
         .text_len
         .unwrap_or_else(|| entry.text.chars().count() as u64);
     let tokens = inventory::tokens_of(&entry.text, len);
-    let mut verdict = inventory::screen(&key, entry.who.as_deref(), &entry.kind, len);
+    let who = inventory::author(entry.who.as_deref(), &entry.text);
+    let mut verdict = inventory::screen(&key, who, &entry.kind, len);
     if verdict == Verdict::Kept && seen.again(&entry.id) {
         verdict = Verdict::Duplicate;
     }
@@ -1468,11 +1471,11 @@ fn take(
     if verdict != Verdict::Kept {
         return;
     }
-    let owner = inventory::owner_role(entry.who.as_deref());
+    let owner = inventory::owner_role(who);
     let remember = owner && key.shape == Shape::Message && inventory::asks_to_remember(&entry.text);
     {
         let group = &mut stock.groups.list[g];
-        group.sample(&entry.text, entry.who.as_deref());
+        group.sample(&entry.text, who);
         group.remember |= remember;
         if key.shape == Shape::Message {
             group.firsthand_tokens += tokens;
@@ -1516,6 +1519,7 @@ fn take(
                 row,
                 tokens: unit_tokens,
                 remember,
+                // By the stored `who`: the walk sent an event stored as `user` too.
                 turn: key.needs_who
                     && !key.unit.is_empty()
                     && matches!(entry.who.as_deref(), Some("user" | "assistant")),
@@ -2327,6 +2331,32 @@ mod tests {
             (slice.key.as_str(), slice.shape),
             ("life/b.md", Shape::Slice)
         );
+    }
+
+    #[test]
+    fn an_event_adds_nothing_to_the_owners_share_and_asks_for_nothing() {
+        let done = Done::default();
+        let cover = Cover {
+            done: &done,
+            source: "dialogue",
+            legacy: 0,
+        };
+        let asked = "Please remember that Ada lives in Sample Town.";
+        let event = format!("{}{asked}", crate::serve::EVENT_RESULT);
+        for (who, text, owned) in [
+            ("user", event.as_str(), false),
+            ("event", event.as_str(), false),
+            ("user", asked, true),
+        ] {
+            let mut stock = Stock::default();
+            let entry = listed(1, "chat:1/s1/1", Some(who), "application/json", text);
+            let mut seen = Seen::default();
+            take(&mut stock, &mut seen, 0, "dialogue", &entry, 3000, &cover);
+            assert_eq!(stock.rows[0].verdict, Verdict::Kept);
+            let group = &stock.groups.list[0];
+            assert_eq!((group.remember, group.owner_tokens > 0.0), (owned, owned));
+            assert_eq!(stock.units[0].remember, owned);
+        }
     }
 
     #[test]

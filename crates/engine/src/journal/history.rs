@@ -5,12 +5,12 @@
 use paseka_contracts::generated::c4g::Message;
 use rusqlite::{OptionalExtension, Row, params};
 
-use super::search::MessageRole;
+use super::search::{MessageRole, ROLE};
 use super::{Error, Journal};
 
 /// Joins and filters of a visible history row `m` with its index row `f`.
 const VISIBLE: &str = "FROM messages m JOIN messages_fts f ON f.rowid = m.n WHERE m.origin = 'turn' AND NOT EXISTS (SELECT 1 FROM marks k WHERE k.n = m.n AND k.lifted_at IS NULL)";
-const ENTRY: &str = "SELECT m.n, f.role, f.content, f.tool_name, f.tool_calls, m.at";
+const ENTRY: &str = "SELECT m.n, f.content, f.tool_name, f.tool_calls, m.at";
 
 /// A visible message with its index text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,7 +53,7 @@ pub struct Listed {
     pub last_active: Option<u64>,
     /// Its visible messages.
     pub count: u64,
-    /// The text of its first visible user message, if any.
+    /// The text of the owner's first visible message, if any.
     pub opening: Option<String>,
 }
 
@@ -94,7 +94,7 @@ impl Journal {
     /// [`Error::Sqlite`].
     pub fn history(&self, session: u64) -> Result<Vec<Entry>, Error> {
         self.entries(
-            &format!("{ENTRY} {VISIBLE} AND m.session = ?1 ORDER BY m.n"),
+            &format!("{ENTRY}, {ROLE} {VISIBLE} AND m.session = ?1 ORDER BY m.n"),
             params![session.cast_signed()],
         )
     }
@@ -120,7 +120,7 @@ impl Journal {
         let side = |cmp: &str, order: &str, limit: usize| {
             self.entries(
                 &format!(
-                    "{ENTRY} {VISIBLE} AND m.session = ?1 AND m.n {cmp} ?2 ORDER BY m.n {order} LIMIT ?3"
+                    "{ENTRY}, {ROLE} {VISIBLE} AND m.session = ?1 AND m.n {cmp} ?2 ORDER BY m.n {order} LIMIT ?3"
                 ),
                 params![session, n, i64::try_from(limit).unwrap_or(i64::MAX)],
             )
@@ -138,8 +138,9 @@ impl Journal {
         })
     }
 
-    /// The first `count` visible user and assistant messages of session `session` with text
-    /// before message `first`, and the last `count` such messages after message `last`.
+    /// The first `count` visible messages of the owner, the assistant and events of session
+    /// `session` with text before message `first`, and the last `count` such messages after
+    /// message `last`.
     ///
     /// # Errors
     /// [`Error::Sqlite`].
@@ -154,7 +155,7 @@ impl Journal {
         let side = |cmp: &str, order: &str, bound: u64| {
             self.entries(
                 &format!(
-                    "{ENTRY} {VISIBLE} AND m.session = ?1 AND m.n {cmp} ?2 AND f.role IN ('user', 'assistant') AND length(f.content) > 0 ORDER BY m.n {order} LIMIT ?3"
+                    "{ENTRY}, {ROLE} {VISIBLE} AND m.session = ?1 AND m.n {cmp} ?2 AND {ROLE} IN ('user', 'assistant', 'event') AND length(f.content) > 0 ORDER BY m.n {order} LIMIT ?3"
                 ),
                 params![session.cast_signed(), bound.cast_signed(), limit],
             )
@@ -187,7 +188,7 @@ impl Journal {
     /// [`Error::Sqlite`].
     pub fn recent(&self, except: u64, limit: usize) -> Result<Vec<Listed>, Error> {
         let sql = format!(
-            "SELECT s.id, s.key, min(v.at), max(v.at), count(*), (SELECT f.content {VISIBLE} AND m.session = s.id AND f.role = 'user' ORDER BY m.n LIMIT 1) FROM sessions s JOIN (SELECT m.session, m.at {VISIBLE}) v ON v.session = s.id WHERE s.id != ?1 AND s.parent IS NULL GROUP BY s.id ORDER BY max(v.at) DESC, min(v.at) DESC, s.id DESC LIMIT ?2"
+            "SELECT s.id, s.key, min(v.at), max(v.at), count(*), (SELECT f.content {VISIBLE} AND m.session = s.id AND {ROLE} = 'user' ORDER BY m.n LIMIT 1) FROM sessions s JOIN (SELECT m.session, m.at {VISIBLE}) v ON v.session = s.id WHERE s.id != ?1 AND s.parent IS NULL GROUP BY s.id ORDER BY max(v.at) DESC, min(v.at) DESC, s.id DESC LIMIT ?2"
         );
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(
@@ -251,10 +252,10 @@ impl Journal {
 fn entry(r: &Row<'_>) -> rusqlite::Result<Entry> {
     Ok(Entry {
         n: r.get::<_, i64>(0)?.cast_unsigned(),
-        role: r.get(1)?,
-        content: r.get(2)?,
-        tool_name: r.get(3)?,
-        tool_calls: r.get(4)?,
-        at: r.get::<_, Option<i64>>(5)?.map(i64::cast_unsigned),
+        content: r.get(1)?,
+        tool_name: r.get(2)?,
+        tool_calls: r.get(3)?,
+        at: r.get::<_, Option<i64>>(4)?.map(i64::cast_unsigned),
+        role: r.get(5)?,
     })
 }

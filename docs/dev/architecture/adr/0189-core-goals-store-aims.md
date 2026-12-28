@@ -195,7 +195,7 @@ second place goals are written.
 - The dialogue maps to the writer `chat`, its entries of the owner's session
   (`engine.owner_session`) only: the user's message is `chat:owner:<session>/<seq>`, the user's own
   word, and the assistant's `chat:assistant:<session>/<seq>`, not the user's word; `<session>/<seq>`
-  is the message's id in the journal. Tool and system rows, other sessions and a message the
+  is the message's id in the journal. Tool and system rows, background events, other sessions and a message the
   engine's journal (`engine.journal`) marks forgotten are not items.
 - A connector's archive source maps to the writer of its name and the kind `item`:
   `<connector>:item:<external_id>`, with each white space or control character and `%` of the
