@@ -542,7 +542,8 @@ impl Finished {
         }
         let exit_note = exit_note::interpret(command, self.exit_code);
         let hint = match (self.exit_code, &exit_note) {
-            (0, _) => hints::masked_success(command, &output),
+            (0, _) => hints::masked_success(command, &output)
+                .or_else(|| hints::issue_texts(command, &output)),
             (_, None) => hints::failure(self.exit_code, &output),
             (_, Some(_)) => None,
         };

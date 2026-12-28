@@ -851,6 +851,67 @@ fn terminal_exit_zero_of_other_shapes_and_read_only_heads_gets_no_hint() {
 }
 
 #[test]
+fn terminal_issue_list_without_the_texts_tells_how_to_read_all_in_one_call() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = Scratch::new();
+    let bin = dir.path("bin");
+    fs::create_dir(&bin).unwrap();
+    let gh = bin.join("gh");
+    fs::write(
+        &gh,
+        "#!/bin/sh\ncase \"$*\" in *closed*) ;; *) echo '137\tOPEN\tPrinted invoices look broken';; esac\n",
+    )
+    .unwrap();
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("export PATH={}:$PATH", bin.display());
+    let hint = |command: &str| {
+        let (code, hint) = hinted(&dir.0, &format!("{path}; {command}"));
+        assert_eq!(code, 0, "{command}");
+        hint
+    };
+    for (command, missing) in [
+        ("gh issue list -R o/r", "no texts or comments of"),
+        (
+            "gh issue -R o/r list --state open",
+            "no texts or comments of",
+        ),
+        (
+            "gh --repo o/r issue ls | head -50",
+            "no texts or comments of",
+        ),
+        (
+            "cd / && GH_PAGER= gh issue list --repo=o/r --json number,title",
+            "no texts or comments of",
+        ),
+        (
+            "gh issue list -R o/r --json number,title,body",
+            "no comments of",
+        ),
+    ] {
+        let hint = hint(command).unwrap_or_else(|| panic!("{command}: no hint"));
+        for part in [
+            missing,
+            "--limit <N> --json number,title,body,comments",
+            "without it gh stops at 30",
+            "at most 100 comments",
+        ] {
+            assert!(hint.contains(part), "{command}: {hint}");
+        }
+    }
+    for command in [
+        "gh issue list -R o/r --limit 99 --json number,title,body,comments",
+        "gh issue list -R o/r --state closed",
+        "gh issue list --help",
+        "gh issue view 137 -R o/r",
+        "for n in $(gh issue list -R o/r | cut -f1); do gh issue view $n -R o/r; done",
+        "gh pr list -R o/r",
+        "echo gh issue list",
+    ] {
+        assert_eq!(hint(command), None, "{command}");
+    }
+}
+
+#[test]
 fn terminal_timeout_sends_sigterm_to_the_group_first() {
     let dir = Scratch::new();
     let started = Instant::now();
