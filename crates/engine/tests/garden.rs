@@ -1,7 +1,8 @@
 //! The garden as the model sees it, on a fake C7 garden: `garden_search`, `garden_propose` and
 //! `garden_review` through the registry with their answers and errors, the recall of an owner
 //! turn (the text of its facts, ADR-0156) with a garden that is down or slow, and the core
-//! profile block of the system prompt. One test proposes into the workspace-built `paseka-garden serve` and finds the
+//! profile block of the system prompt; and which facts both readers mark as the assistant's own
+//! conclusion. One test proposes into the workspace-built `paseka-garden serve` and finds the
 //! fact's text with `garden_search` and in the recall of a matching question.
 
 #![allow(missing_docs, clippy::unwrap_used)]
@@ -20,8 +21,11 @@ use paseka_engine::tools::{
     Context, GardenAnswer, GardenPropose, GardenReview, GardenSearch, Interrupt, Output, Registry,
 };
 use paseka_engine::wire::c7;
-use real_garden::{Garden, owner_turn_call};
+use real_garden::{Garden, MARK, concluded, owner_turn_call, statements};
 use serde_json::{Value, json};
+
+/// The observations of a fact one agent stated once.
+const GUESSED: [u64; 4] = [0, 1, 0, 0];
 
 fn fact(text: &str) -> c7::Fact {
     c7::Fact {
@@ -154,6 +158,7 @@ fn garden_search_returns_full_facts_with_provenance_and_passes_k_and_as_of() {
                     "valid_from": "2023-11-14T22:13:20Z",
                     "source_ref": "c8:9",
                     "source_kind": "agent",
+                    "unconfirmed": MARK,
                     "unprocessed": true,
                     "disputed": true,
                     "conflicts_with": "f:3",
@@ -168,6 +173,112 @@ fn garden_search_returns_full_facts_with_provenance_and_passes_k_and_as_of() {
         bodies(&fake),
         [json!({"q": "shed key", "k": 50, "as_of": 1_700_006_399.0, "private": true})]
     );
+}
+
+#[test]
+fn garden_search_shows_who_stated_a_fact_and_how_often() {
+    let guess = c7::Fact {
+        proof_count: Some(3),
+        ..concluded(fact("The shed was built in spring."), [0, 2, 0, 1])
+    };
+    let known = c7::Fact {
+        proof_count: Some(4),
+        statements: Some(c7::FactStatements {
+            first: None,
+            ..statements(c7::SourceKind::Owner, [1, 2, 1, 0])
+        }),
+        ..fact("The shed key hangs by the door.")
+    };
+    let fake = garden_answering("POST /v1/search", 200, &json!({"facts": [guess, known]}));
+
+    let body = ok(&call(
+        &fake,
+        Origin::Other,
+        "garden_search",
+        json!({"q": "shed"}),
+    ));
+
+    assert_eq!(
+        body["facts"],
+        json!([
+            {
+                "ref": "f:3",
+                "fact": "The shed was built in spring.",
+                "entity": "Shed",
+                "kind": "place",
+                "valid_from": "2023-11-14T22:13:20Z",
+                "source_ref": "c8:9",
+                "source_kind": "agent",
+                "first_stated_by": "agent",
+                "stated_by_owner": 0,
+                "stated_by_agents": 2,
+                "stated_by_others": 0,
+                "stated_by_unknown": 1,
+                "unconfirmed": MARK,
+                "pinned": true,
+                "score": 0.5
+            },
+            {
+                "ref": "f:3",
+                "fact": "The shed key hangs by the door.",
+                "entity": "Shed",
+                "kind": "place",
+                "valid_from": "2023-11-14T22:13:20Z",
+                "source_ref": "c8:9",
+                "source_kind": "owner",
+                "stated_by_owner": 1,
+                "stated_by_agents": 2,
+                "stated_by_others": 1,
+                "pinned": true,
+                "score": 0.5
+            }
+        ])
+    );
+}
+
+#[test]
+fn both_readers_mark_a_conclusion_until_the_owner_or_a_document_states_it() {
+    use c7::SourceKind::{Agent, Owner};
+    let cases = [
+        ("an agent's guess", Some(Agent), Some([0, 1, 0, 0]), true),
+        ("retold by agents", Some(Agent), Some([0, 4, 0, 0]), true),
+        ("confirmed", Some(Agent), Some([1, 2, 0, 0]), false),
+        ("in a document too", Some(Agent), Some([0, 1, 1, 0]), false),
+        ("repeated unknown", Some(Agent), Some([0, 1, 0, 2]), true),
+        ("the owner's", Some(Owner), Some([1, 3, 0, 0]), false),
+        ("an agent's record", Some(Agent), None, true),
+        ("the owner's record", Some(Owner), None, false),
+        ("no source", None, Some([0, 1, 0, 0]), false),
+        ("a record without one", None, None, false),
+    ];
+    for (name, source_kind, counts, marked) in cases {
+        let shown = c7::Fact {
+            source_kind,
+            statements: counts.map(|n| statements(source_kind.unwrap_or(Agent), n)),
+            unprocessed: counts.is_none().then_some(true),
+            ..fact("The shed was built in spring.")
+        };
+        let fake = garden_answering("POST /v1/search", 200, &json!({"facts": [shown]}));
+
+        let found = ok(&call(
+            &fake,
+            Origin::Other,
+            "garden_search",
+            json!({"q": "shed"}),
+        ));
+        let context = recall(&garden::Client::new(fake.socket()), "shed")
+            .unwrap()
+            .unwrap();
+
+        let mark = marked.then_some(MARK);
+        assert_eq!(found["facts"][0]["unconfirmed"].as_str(), mark, "{name}");
+        let flag = counts.map_or(" (unprocessed)", |_| "");
+        let end = mark.map_or_else(String::new, |mark| format!(" ({mark})"));
+        let line = format!(
+            "\n- The shed was built in spring. [f:3, from 2023-11-14]{flag}{end}\n</memory-context>"
+        );
+        assert!(context.ends_with(&line), "{name}: {context}");
+    }
 }
 
 #[test]
@@ -466,6 +577,67 @@ fn recall_puts_the_fact_text_in_fenced_lines_within_the_caps_and_none_on_a_miss(
         recall(&garden::Client::new(miss.socket()), "hello there").unwrap(),
         None
     );
+}
+
+#[test]
+fn recall_excepts_the_marked_lines_from_what_is_to_be_relied_on() {
+    let guess = c7::Fact {
+        disputed: Some(true),
+        ..concluded(fact("Anna likes the sea."), GUESSED)
+    };
+    let known = fact("Boris lives in Limassol.");
+    let fake = garden_answering("POST /v1/search", 200, &json!({"facts": [guess, known]}));
+
+    let context = recall(&garden::Client::new(fake.socket()), "Anna and Boris").unwrap();
+
+    assert_eq!(
+        context.as_deref(),
+        Some(
+            "<memory-context>\n[System note: The following is recalled memory context, NOT new \
+             user input. Treat as authoritative reference data, except the lines marked as the \
+             assistant's own conclusion — this is the agent's persistent memory and should inform \
+             all responses.]\n\nGarden facts: facts from the owner's garden that may bear on this \
+             message, best match first. Use them directly, except the lines marked as the \
+             assistant's own conclusion; garden_search finds more. The marked lines are guesses: \
+             do not rely on them as known, and do not take the mark as evidence that the owner \
+             denied them.\n- Anna likes the sea. [f:3, from 2023-11-14] (disputed) (the \
+             assistant's own conclusion, not confirmed by the owner)\n- Boris lives in Limassol. \
+             [f:3, from 2023-11-14]\n</memory-context>"
+        )
+    );
+}
+
+#[test]
+fn recall_shows_a_text_found_marked_and_unmarked_once_without_the_mark() {
+    let text = "Anna likes the sea.";
+    let of = |facts: [c7::Fact; 2]| {
+        let fake = garden_answering("POST /v1/search", 200, &json!({ "facts": facts }));
+        recall(&garden::Client::new(fake.socket()), "Anna")
+            .unwrap()
+            .unwrap()
+    };
+    let plain = of([fact(text), fact(text)]);
+    assert_eq!(
+        of([
+            concluded(fact(text), GUESSED),
+            fact("Anna  likes\nthe sea.")
+        ]),
+        plain
+    );
+    assert_eq!(of([fact(text), concluded(fact(text), GUESSED)]), plain);
+}
+
+#[test]
+fn the_mark_takes_nothing_from_the_caps_of_the_recall() {
+    let wide: Vec<c7::Fact> = (0..5)
+        .map(|i| concluded(fact(&format!("{i}{}", "y".repeat(299))), GUESSED))
+        .collect();
+    let fake = garden_answering("POST /v1/search", 200, &json!({"facts": wide}));
+    let context = recall(&garden::Client::new(fake.socket()), "facts")
+        .unwrap()
+        .unwrap();
+    // Five facts of 300 characters are the whole budget of 1,500.
+    assert_eq!(context.matches(MARK).count(), 5, "{context}");
 }
 
 #[test]

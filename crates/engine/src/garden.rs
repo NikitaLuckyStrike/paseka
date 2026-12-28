@@ -6,7 +6,8 @@
 //! [`DEFAULT_POINTERS_DEADLINE`] (ADR-0047 section 3b, ADR-0107). A `propose` that times out is
 //! sent once more with [`PROPOSE_RETRY_TIMEOUT`]: the garden serves one connection at a time, so a
 //! busy daemon can write the record and answer after the client gave up, and the seedbed answers
-//! the same candidate again with the record it already holds.
+//! the same candidate again with the record it already holds. `unconfirmed` tells which facts are
+//! only the assistant's conclusions, for every reader that shows facts to the model.
 
 use std::ffi::OsString;
 use std::fmt;
@@ -14,11 +15,11 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use paseka_contracts::generated::c7::{
-    CardAnswerRequest, CardAnswerResponse, CardQuestionResponse, Error as GardenError,
+    CardAnswerRequest, CardAnswerResponse, CardQuestionResponse, Error as GardenError, Fact,
     ForgetRequest, ForgetResponse, MergeReviewRequest, MergeReviewResponse, PeopleNamedRequest,
     PeopleNamedResponse, ProposeRequest, ProposeResponse, ReconcileReviewRequest,
-    ReconcileReviewResponse, SearchRequest, SearchResponse, WhoAnswerRequest, WhoAnswerResponse,
-    WhoQuestionResponse, WhoUndoRequest, WhoUndoResponse,
+    ReconcileReviewResponse, SearchRequest, SearchResponse, SourceKind, WhoAnswerRequest,
+    WhoAnswerResponse, WhoQuestionResponse, WhoUndoRequest, WhoUndoResponse,
 };
 
 use crate::config::{self, Config};
@@ -35,6 +36,20 @@ pub const DEFAULT_POINTERS_DEADLINE: Duration = Duration::from_millis(750);
 pub const PROPOSE_RETRY_TIMEOUT: Duration = Duration::from_secs(30);
 /// Most bytes of a C7 body.
 const MAX_BODY: usize = 1024 * 1024;
+
+/// The mark of an [`unconfirmed`] fact, as the model reads it.
+pub(crate) const UNCONFIRMED: &str = "the assistant's own conclusion, not confirmed by the owner";
+
+/// Whether `fact` is the assistant's own conclusion that nobody else stated: its source is an
+/// agent, and its statements, where it has them, count none of the owner and none of `other`, raw
+/// material that may be the owner's own message. `unknown` statements confirm nothing.
+pub(crate) fn unconfirmed(fact: &Fact) -> bool {
+    fact.source_kind == Some(SourceKind::Agent)
+        && fact
+            .statements
+            .as_ref()
+            .is_none_or(|stated| stated.owner == 0 && stated.other == 0)
+}
 
 /// The recall deadline `garden.pointers_deadline_ms` names: `env` when set, else the file's
 /// integer, else [`DEFAULT_POINTERS_DEADLINE`]; milliseconds above 0, a value past 5 s cut to it.

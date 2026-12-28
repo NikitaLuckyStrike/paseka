@@ -417,7 +417,8 @@ decision.
 - The garden tier is C7 `search` with `k` the limit and `private`, without `no_miss`: a query
   that finds nothing there is an ordinary garden miss, unlike the candidates of `forget`. An
   unset `garden.socket` or a failed call is named in the answer's `garden_error` line and counts
-  as no hits.
+  as no hits. A fact only the assistant concluded has the field `unconfirmed` of `garden_search`
+  (ADR-0077 section 3).
 - The history tier is `Journal::search` over every role, ranked, narrowed by `since` and `until`;
   the current session's live messages up to the turn are left out, as in `session_search`, and forgotten ones
   never appear.
@@ -430,11 +431,12 @@ decision.
   `memory.socket` or a failed call fails the tool call, naming why and that the garden and the
   history found nothing.
 
-`archive_read` (input: `id`) returns an item's original through C10 `read` with its kind, length
-and entries: a text kind (`text/*`, JSON, XML, `+json` and `+xml` types) whose bytes are UTF-8
-as text, cut at the 100,000 characters of `read_file` with `text_truncated`; any other as its
-length and media type only. An unset `memory.socket` or a failed call fails the tool call naming
-why.
+`archive_read` (input: `id`) returns an item's original through C10 `read` with its kind, length and
+entries: a text kind (`text/*`, JSON, XML, `+json` and `+xml` types) whose bytes are UTF-8 as text,
+cut at the 100,000 characters of `read_file` with `text_truncated`; any other as its length and
+media type only. The entries of a text show their authors as the archive tier's do, those of any
+other original the stored `who`. An unset `memory.socket` or a failed call fails the tool call
+naming why.
 
 The two tools and their texts are owner-designed additions, not ports (ADR-0016 section 15).
 

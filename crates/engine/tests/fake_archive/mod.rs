@@ -100,7 +100,8 @@ fn cut(entry: &c10::Listed, list: &c10::ListRequest) -> c10::Listed {
 }
 
 /// Answers C10 `read` on `fake` with a range of the text of `originals` stored as the item of its
-/// entry `seq`, and what `entries` holds of that item; any other item is not found.
+/// entry `seq`, of the media type of that entry, and what `entries` holds of that item; any other
+/// item is not found.
 pub(crate) fn serve_originals(
     fake: &FakeGateway,
     entries: &Entries,
@@ -124,7 +125,7 @@ pub(crate) fn serve_originals(
             let to = original.len().min(from + at(read.length, original.len()));
             let of_item = entries_of(&stored, &read.id);
             let answer = json!({"bytes_b64": base64(&original.as_bytes()[from..to]),
-                "len": original.len(), "kind": "application/json", "offset": from,
+                "len": original.len(), "kind": of_item[0].kind, "offset": from,
                 "entries": of_item});
             json_bytes(200, answer.to_string().as_bytes())
         }),

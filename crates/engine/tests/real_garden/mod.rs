@@ -1,4 +1,5 @@
-//! The `paseka-garden` daemon of this build for the engine's tests. A test crate uses it with
+//! The `paseka-garden` daemon of this build for the engine's tests, and what a test needs to tell
+//! a fact only the assistant concluded. A test crate uses it with
 //! `mod fake_gateway; mod real_garden;`.
 
 #![allow(dead_code, reason = "each test crate uses its own part of the module")]
@@ -12,11 +13,37 @@ use std::process::{Child, Command, Stdio};
 use paseka_engine::garden::Client;
 use paseka_engine::night::client;
 use paseka_engine::policy::Origin;
+use paseka_engine::prompt::garden::recall;
 use paseka_engine::tools::{Context, GardenPropose, GardenSearch, Interrupt, Registry};
 use paseka_engine::wire::c7;
 use serde_json::{Value, json};
 
 use crate::fake_gateway::Scratch;
+
+/// The words that mark a fact only the assistant concluded.
+pub(crate) const MARK: &str = "the assistant's own conclusion, not confirmed by the owner";
+
+/// The statements of a fact `first` stated by a source of that kind: the observations of the owner,
+/// of agents, of others and of unknown sources.
+pub(crate) fn statements(first: c7::SourceKind, counts: [u64; 4]) -> c7::FactStatements {
+    let [owner, agents, other, unknown] = counts;
+    c7::FactStatements {
+        first: Some(first),
+        owner,
+        agents,
+        other,
+        unknown,
+    }
+}
+
+/// `fact` as an agent stated it first, with the observations of [`statements`].
+pub(crate) fn concluded(fact: c7::Fact, counts: [u64; 4]) -> c7::Fact {
+    c7::Fact {
+        source_kind: Some(c7::SourceKind::Agent),
+        statements: Some(statements(c7::SourceKind::Agent, counts)),
+        ..fact
+    }
+}
 
 /// The `paseka-garden` binary of this build: in the target directory that holds this test.
 fn garden_binary() -> PathBuf {
@@ -136,6 +163,13 @@ pub(crate) fn found_facts(dir: &Scratch, q: &str) -> Vec<c7::Fact> {
         })
         .unwrap()
         .facts
+}
+
+/// The recall of an owner turn that says `prompt` over the garden in `dir`, which finds something.
+pub(crate) fn recalled(dir: &Scratch, prompt: &str) -> String {
+    recall(&Client::new(dir.path("garden.sock")), prompt)
+        .unwrap()
+        .expect("a recalled fact")
 }
 
 /// The proposals waiting in the digest of the garden in `dir`.

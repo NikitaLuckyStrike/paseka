@@ -3,7 +3,8 @@
 //! archive's C10 `search`, which it asks only when the earlier tiers find nothing; a forest
 //! record that compresses a forgotten dialogue message is left out, an archive hit loses its
 //! forgotten dialogue entries and shows the author of each other one, and every archive hit it
-//! returns is lifted into the garden's seedbed through C7 `propose`.
+//! returns is lifted into the garden's seedbed through C7 `propose`. `archive_read` shows the
+//! authors of a text original the same way.
 
 use std::path::PathBuf;
 
@@ -404,22 +405,29 @@ impl ArchiveRead {
             .map_err(|e| format!("the archive was not read: {}", archive_failure(&e)))?;
         let bytes = decode(&item.bytes_b64)
             .ok_or("the archive was not read: malformed archive answer: bytes_b64 is not base64")?;
+        let text = String::from_utf8(bytes)
+            .ok()
+            .filter(|_| is_text(&item.kind));
+        let entries = item.entries.into_iter().map(|mut e| {
+            e.who = author(&e, text.as_deref()).map(str::to_owned);
+            entry(&e)
+        });
         let mut fields = vec![
             ("success", "true".to_owned()),
             ("id", json_str(id)),
             ("kind", json_str(&item.kind)),
             ("len", item.len.to_string()),
-            ("entries", json_array(item.entries.iter().map(entry))),
+            ("entries", json_array(entries)),
         ];
-        match String::from_utf8(bytes) {
-            Ok(text) if is_text(&item.kind) => match text.char_indices().nth(MAX_READ_CHARS) {
+        match text {
+            Some(text) => match text.char_indices().nth(MAX_READ_CHARS) {
                 Some((cut, _)) => {
                     fields.push(("text", json_str(&text[..cut])));
                     fields.push(("text_truncated", "true".into()));
                 }
                 None => fields.push(("text", json_str(&text))),
             },
-            _ => fields.push((
+            None => fields.push((
                 "note",
                 json_str("the original is not text; only its length and media type are shown"),
             )),
@@ -448,7 +456,13 @@ impl super::Tool for ArchiveRead {
     }
 }
 
-/// `hits` with [`inventory::author`] as the `who` of each entry, without the forgotten dialogue
+/// The author of `entry` by [`inventory::author`] of its item's `text`, the stored name without one.
+fn author<'a>(entry: &'a c10::Entry, text: Option<&str>) -> Option<&'a str> {
+    let stored = entry.who.as_deref();
+    text.map_or(stored, |text| inventory::author(stored, text))
+}
+
+/// `hits` with their [`author`] as the `who` of each entry, without the forgotten dialogue
 /// entries and, when the search `asked` for an author, the events it found stored as the owner's;
 /// a hit left with no entry is dropped.
 fn kept(
@@ -460,13 +474,9 @@ fn kept(
     for mut hit in hits {
         let mut entries = Vec::with_capacity(hit.entries.len());
         for mut entry in hit.entries {
-            let stored = entry.who.as_deref();
-            let author = hit
-                .text
-                .as_deref()
-                .map_or(stored, |text| inventory::author(stored, text));
+            let author = author(&entry, hit.text.as_deref());
             // The archive filters by the stored name.
-            let mismatched = asked.is_some() && author != stored;
+            let mismatched = asked.is_some() && author != entry.who.as_deref();
             if mismatched || forgotten(journal, &entry.source, &entry.external_id)? {
                 continue;
             }
@@ -522,6 +532,9 @@ fn fact(fact: &c7::Fact) -> String {
     fields.push(("entity", json_str(&fact.entity)));
     fields.push(("when", json_str(&rfc3339_f64(fact.valid_from))));
     fields.push(("source_ref", json_str(&fact.source_ref)));
+    if garden::unconfirmed(fact) {
+        fields.push(("unconfirmed", json_str(garden::UNCONFIRMED)));
+    }
     json_object(fields)
 }
 

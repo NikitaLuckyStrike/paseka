@@ -84,10 +84,14 @@ the lines go are as below.
   owner's own runtime. A miss is an ordinary garden miss (no `no_miss`).
 - The answer is `success` and `facts`, best first: each with `ref` (the fact id or the record's
   `seed:<seq>`), `fact`, `entity`, `kind`, `domain`, `valid_from`, `valid_to`, `source_ref`,
-  `source_kind`, `expires_at`, `proof_count`, the flags `pinned`, `recheck_before_acting`,
+  `source_kind`, `expires_at`, who stated it, the flags `pinned`, `recheck_before_acting`,
   `unprocessed` and `disputed` when true, `conflicts_with` and `score`; times as RFC 3339 UTC.
-  Absent fields are left out. A `lexical_only` answer adds a `note`. A refused or failed call is
-  the tool's error `the garden was not searched: <why>`.
+  Absent fields are left out. Who stated a fact with C7 `statements` is `first_stated_by` and the
+  counts `stated_by_owner`, `stated_by_agents`, `stated_by_others` and, above 0,
+  `stated_by_unknown`; a fact without them shows its `proof_count`. A fact only the assistant
+  concluded, by the rule of ADR-0156 section 0, has `unconfirmed` with the words of the recall's
+  mark, and the tool's description says what it means. A `lexical_only` answer adds a `note`. A
+  refused or failed call is the tool's error `the garden was not searched: <why>`.
 
 ### 4. `garden_propose`
 

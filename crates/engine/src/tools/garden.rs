@@ -27,7 +27,9 @@ const SEARCH_DESCRIPTION: &str = "Search the garden: the typed facts about the o
     its ref, entity, validity, source and score; recheck_before_acting asks you to verify the \
     fact before you act on it, an unprocessed record has not been reviewed yet, and a disputed \
     one conflicts with the fact conflicts_with (conflict_note says why): when it matters for \
-    what you do, ask the owner which holds. as_of answers \
+    what you do, ask the owner which holds. unconfirmed marks a guess of the assistant that the \
+    owner has not confirmed: do not rely on it as known, and do not take the mark as evidence \
+    that the owner denied it. as_of answers \
     as the garden stood at that time. For past conversations and raw originals use \
     archive_search, which also asks the garden first.";
 
@@ -855,8 +857,21 @@ fn fact(fact: &c7::Fact) -> String {
     if let Some(at) = fact.expires_at {
         fields.push(("expires_at", time(at)));
     }
-    if let Some(count) = fact.proof_count {
+    if let Some(stated) = &fact.statements {
+        if let Some(first) = stated.first {
+            fields.push(("first_stated_by", json_str(first.as_str())));
+        }
+        fields.push(("stated_by_owner", stated.owner.to_string()));
+        fields.push(("stated_by_agents", stated.agents.to_string()));
+        fields.push(("stated_by_others", stated.other.to_string()));
+        if stated.unknown > 0 {
+            fields.push(("stated_by_unknown", stated.unknown.to_string()));
+        }
+    } else if let Some(count) = fact.proof_count {
         fields.push(("proof_count", count.to_string()));
+    }
+    if garden::unconfirmed(fact) {
+        fields.push(("unconfirmed", json_str(garden::UNCONFIRMED)));
     }
     for (name, on) in [
         ("pinned", fact.pinned),

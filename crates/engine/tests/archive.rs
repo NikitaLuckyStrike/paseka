@@ -1,9 +1,9 @@
 //! `archive_search` and `archive_read` through the registry on a synthetic journal, a fake C7
 //! garden and a fake C10 archive with its forest: the tier order garden, forest, history, archive
 //! (ADR-0079), the forget filter of dialogue hits and forest records, the author of an archive
-//! hit's entries, the lift of archive hits into the seedbed, text and binary originals, and an
-//! archive that is unset or unreachable. One test lifts into the workspace-built
-//! `paseka-garden serve`.
+//! hit's entries and of an original's, the mark of a garden fact only the assistant concluded, the
+//! lift of archive hits into the seedbed, text and binary originals, and an archive that is unset
+//! or unreachable. One test lifts into the workspace-built `paseka-garden serve`.
 
 #![allow(missing_docs, clippy::unwrap_used)]
 
@@ -14,7 +14,7 @@ mod real_garden;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use fake_archive::event_text;
+use fake_archive::{event_text, of_kind};
 use fake_gateway::{FakeGateway, Scratch, json_bytes};
 use journal_turns::append_turn;
 use paseka_engine::journal::marks::Target;
@@ -24,7 +24,7 @@ use paseka_engine::tools::{
 };
 use paseka_engine::wire::{c7, c10};
 use paseka_engine::{archive, garden};
-use real_garden::Garden;
+use real_garden::{Garden, MARK, concluded};
 use serde_json::{Value, json};
 
 const AT: i64 = 1_700_000_000;
@@ -368,6 +368,39 @@ fn a_garden_fact_answers_without_asking_the_archive_and_says_so() {
     );
     assert_eq!(targets(&archive), ["POST /v1/forest_search"]);
     assert_eq!(targets(&garden), ["POST /v1/search"]);
+}
+
+#[test]
+fn a_garden_fact_only_the_assistant_concluded_carries_the_mark() {
+    let garden = fake_garden(vec![
+        concluded(fact("The shed was built in spring."), [0, 2, 0, 0]),
+        concluded(fact("The shed is painted green."), [1, 1, 0, 0]),
+    ]);
+    let archive = fake_archive(vec![]);
+    let world = World::new(&garden, &archive);
+
+    let body = world.ok("archive_search", json!({"query": "shed"}));
+
+    assert_eq!(
+        body["garden"],
+        json!([
+            {
+                "ref": "f:3",
+                "fact": "The shed was built in spring.",
+                "entity": "Shed",
+                "when": "2023-11-14T22:14:10Z",
+                "source_ref": "c8:9",
+                "unconfirmed": MARK
+            },
+            {
+                "ref": "f:3",
+                "fact": "The shed is painted green.",
+                "entity": "Shed",
+                "when": "2023-11-14T22:14:10Z",
+                "source_ref": "c8:9"
+            }
+        ])
+    );
 }
 
 #[test]
@@ -931,6 +964,33 @@ fn archive_read_returns_a_text_original_as_text_and_a_binary_one_as_length_and_t
         world.error("archive_read", json!({"id": "33cc"})),
         "the archive was not read: the archive refused the call: 404 not_found: no item 33cc"
     );
+}
+
+#[test]
+fn archive_read_names_the_author_of_a_text_and_the_stored_name_of_any_other_original() {
+    let event = event_text("The shed door is open.");
+    let cases = [
+        ("text/plain", event.as_str(), "event"),
+        ("text/plain", "Where is the shed key?", "user"),
+        ("image/png", event.as_str(), "user"),
+    ];
+    let mut listed = Vec::new();
+    let mut originals = Vec::new();
+    for ((kind, text, _), seq) in cases.into_iter().zip(1..) {
+        listed.push(of_kind(kind, seq, "side/9/1", Some("user"), 1.0, text));
+        originals.push((seq, text.to_owned()));
+    }
+    let ids: Vec<String> = listed.iter().map(|e| e.id.clone()).collect();
+    let archive = FakeGateway::start(vec![]);
+    let entries = fake_archive::entries("dialogue", listed);
+    fake_archive::serve_originals(&archive, &entries, originals);
+    let garden = fake_garden(vec![]);
+    let world = World::new(&garden, &archive);
+
+    for (id, (kind, text, author)) in ids.iter().zip(cases) {
+        let body = world.ok("archive_read", json!({ "id": id }));
+        assert_eq!(body["entries"][0]["who"], author, "{kind}: {text}");
+    }
 }
 
 #[test]
