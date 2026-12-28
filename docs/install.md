@@ -216,7 +216,9 @@ profile, has none, and `/secret`, `/bug` and the rest work without it. Either pr
 the plugin host `paseka-plugins`, with every plugin off until the owner turns it on, and the
 dashboard `paseka-api` (`paseka plugin enable nutrition`, [plugins](plugins.md); `paseka-api
 login`, [dashboard](dashboard.md)). To save a secret, open the form of `/secret` on a phone or in
-Telegram Desktop, not Telegram Web ([secrets](secrets.md)).
+Telegram Desktop, not Telegram Web ([secrets](secrets.md)). For the assistant to read PDF files
+directly, install `pdftotext`: `sudo apt-get install poppler-utils`. It is optional, no install step
+does it, and nothing has to be restarted.
 
 After the install and `systemctl --user enable --now` of the units (see
 [systemd user units](systemd.md)), `paseka doctor [--config PATH]` checks the host in one

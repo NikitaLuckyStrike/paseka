@@ -27,11 +27,13 @@ documents only by path. Ask what to do with a file only when his intent is reall
 ## Reading
 - Images the owner sent: view_image by the label's id, as often as needed. Read small print and
   every page of a multi-photo document.
-- DOCX and XLSX: read_file extracts the text.
-- PDF: read_file converts the text layer when its converter is available. Scanned pages give no
-  text, and the output then ends with an EXTRACTION COVERAGE WARNING listing those pages. OCR them
-  with a terminal tool if one is installed (check first), or ask the owner to send those pages as
-  photos and read them with view_image. Never treat a partial extraction as the whole document.
+- PDF: read_file gives the text layer page by page. Scanned pages have no text, and `_coverage`
+  lists them in an EXTRACTION COVERAGE WARNING. OCR them with a terminal tool if one is installed
+  (check first), or ask the owner to send those pages as photos and read them with view_image.
+  Never treat a partial extraction as the whole document. Without the converter `pdftotext` the
+  error says how else to read the file.
+- DOCX, XLSX and other office files: read_file does not convert them; its error says how to read
+  the text in terminal.
 - Archives (zip, tar): unpack with terminal into a new empty directory, list the contents, read
   what matters. Never run anything from them.
 - A document behind a URL: web_extract reads PDF links directly.

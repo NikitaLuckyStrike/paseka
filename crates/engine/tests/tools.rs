@@ -8,6 +8,7 @@ mod fake_gateway;
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -1268,6 +1269,50 @@ fn read_file_suggests_similar_files_when_not_found() {
             "{path}"
         );
     }
+}
+
+/// A PDF of two pages, the first with a line of text in two columns and the second with a line
+/// drawn and no text.
+const TWO_PAGE_PDF: &str = "%PDF-1.4
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 5 0 R \
+/Resources << /Font << /F 6 0 R >> >> >> endobj
+4 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 7 0 R >> endobj
+5 0 obj << /Length 74 >> stream
+BT /F 12 Tf 72 720 Td (Total due) Tj 200 0 Td (84.20 EUR by 14 March) Tj ET  
+endstream endobj
+6 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj
+7 0 obj << /Length 19 >> stream
+0 0 m 100 100 l S  
+endstream endobj
+trailer << /Root 1 0 R >>
+";
+
+/// With the real `pdftotext`, which CI job `test` installs; skipped where it is missing.
+#[test]
+fn read_file_reads_the_text_layer_of_a_pdf_with_the_installed_pdftotext() {
+    if Command::new("pdftotext").arg("-v").output().is_err() {
+        eprintln!("skipped: no pdftotext on PATH (package poppler-utils)");
+        return;
+    }
+    let dir = Scratch::new();
+    fs::write(dir.path("bill.pdf"), TWO_PAGE_PDF).unwrap();
+    let out = run(&dir.0, "read_file", json!({"path": "bill.pdf"}));
+    assert!(!out.is_error, "{out:?}");
+    let body = body(&out);
+    let content = body["content"].as_str().unwrap();
+    let words: Vec<&str> = content.split_whitespace().collect();
+    assert_eq!(
+        words.join(" "),
+        "1|--- page 1 --- 2|Total due 84.20 EUR by 14 March 3|--- page 2 --- 4|(no text on this \
+         page) 5|"
+    );
+    let coverage = body["_coverage"].as_str().unwrap();
+    assert!(
+        coverage.contains("1 of 2 pages have little or no text: 2."),
+        "{coverage}"
+    );
 }
 
 #[test]
