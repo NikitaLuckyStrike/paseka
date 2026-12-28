@@ -1,7 +1,10 @@
 //! The core's settings and its one evening summary (ADR-0139, ADR-0177 section 1): the owner's
 //! `summary_time`, kept in the registry's `core_state`, and once per logical day at that time one
 //! `evening_summary` event in the owner inbox with the block of every enabled plugin whose
-//! `evening = true` schedule's run gave a `notify`.
+//! `evening = true` schedule's run gave a `notify`. With the owner's [`SUMMARY_STYLE`]
+//! [`STYLE_ASSISTANT`] (ADR-0203) the event asks the assistant to write the summary itself from
+//! the day: it goes without a block too, and says when the day began and which numbers of a block
+//! no record stands behind.
 
 use std::path::Path;
 use std::time::Instant;
@@ -14,12 +17,21 @@ use super::notify::{MAX_REF, MAX_TEXT};
 use super::{DEADLINE, Host, NOTIFY, answer, lock, parse_hhmm};
 use crate::inbox::publish_event;
 use crate::plugins::manifest::text_in;
+use crate::status::utc;
 
 /// The core setting of the evening summary's time; empty turns the summary off.
 pub const SUMMARY_TIME: &str = "summary_time";
 /// Its default: off, so turning a plugin on sends nothing unasked (as the plugins' own times,
 /// ADR-0129 amendment of 2026-11-30).
 pub const DEFAULT_SUMMARY_TIME: &str = "";
+/// The core setting of who writes the summary (ADR-0203).
+pub const SUMMARY_STYLE: &str = "summary_style";
+/// Its default: the blocks in order, each a line. An install changes only when its owner says so.
+pub const STYLE_BRIEF: &str = "brief";
+/// The assistant writes the summary from the day and asks about what was not logged.
+pub const STYLE_ASSISTANT: &str = "assistant";
+/// The most names of a block's `no_records`, and the most characters of one (C12 `NotifyPayload`).
+const MAX_NO_RECORDS: (usize, usize) = (16, 64);
 /// The `core_state` key of the last logical day the summary was handled for.
 const LAST_SUMMARY: &str = "last_summary_day";
 /// A summary later than this many seconds after its time (the host was down) is skipped.
@@ -35,6 +47,11 @@ impl Host {
     /// The owner's `summary_time`: what they set, else [`DEFAULT_SUMMARY_TIME`]; empty is off.
     pub fn summary_time(&self) -> String {
         self.core_value(SUMMARY_TIME)
+    }
+
+    /// Whether the owner chose the summary the assistant writes itself (ADR-0203).
+    pub fn summary_by_assistant(&self) -> bool {
+        self.core_value(SUMMARY_STYLE) == STYLE_ASSISTANT
     }
 
     /// The Unix time of `summary_time` in the logical day of `now`; none when it is off.
@@ -75,7 +92,7 @@ impl Host {
             self.summary_done(&day);
             return Some(tomorrow);
         }
-        match self.publish_evening(&root, &socket, &day) {
+        match self.publish_evening(&root, &socket, &day, now) {
             Ok(Some(id)) => {
                 self.audit(
                     "core",
@@ -103,10 +120,12 @@ impl Host {
 
     /// The blocks of the evening summary of `day`: one per enabled plugin with an `evening = true`
     /// schedule whose run of its tool for `day` gave a `notify`, in name order, each the plugin,
-    /// its title and the first notify's `text` and `ref`. A failed run, with an audit line, or a
-    /// run with no notify gives no block, and a second notify is ignored.
+    /// its title and the first notify's `text` and `ref`, and for the assistant's own summary its
+    /// `no_records`. A failed run, with an audit line, or a run with no notify gives no block, and
+    /// a second notify is ignored.
     pub fn evening_blocks(&self, day: &str) -> Vec<Value> {
         let lang = self.lang().to_owned();
+        let by_assistant = self.summary_by_assistant();
         let mut blocks = Vec::new();
         for package in self.packages() {
             let Some(tool) = package.evening_tool().map(str::to_owned) else {
@@ -171,23 +190,52 @@ impl Host {
                     json!(reference.chars().take(MAX_REF).collect::<String>()),
                 );
             }
+            let unlogged = notify.and_then(|n| n.payload.get("no_records"));
+            if let Some(names) = unlogged.and_then(Value::as_array).filter(|_| by_assistant) {
+                let (most, chars) = MAX_NO_RECORDS;
+                let names: Vec<String> = names
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .take(most)
+                    .map(|name| name.chars().take(chars).collect())
+                    .collect();
+                block.insert("no_records".into(), json!(names));
+            }
             blocks.push(Value::Object(block));
         }
         blocks
     }
 
     /// The payload of the evening summary of `day` with `blocks`, the largest block's text and
-    /// ref dropped while the payload is over `MAX_PAYLOAD`.
-    pub fn evening_payload(&self, day: &str, mut blocks: Vec<Value>) -> String {
+    /// ref dropped while the payload is over `MAX_PAYLOAD`. The assistant's own summary also has
+    /// its `style`, `from`, the UTC time at which the logical day of `now` began, and `goals`,
+    /// the core's goals of the day ([`Host::aims_of_day`]): the turn of an event is not given them
+    /// as an owner turn is.
+    pub fn evening_payload(&self, day: &str, mut blocks: Vec<Value>, now: i64) -> String {
+        let from = self.next_boundary(now) - 86_400;
+        let by_assistant = self.summary_by_assistant();
+        let goals = if by_assistant {
+            self.aims_of_day(from).unwrap_or_else(|e| {
+                eprintln!("paseka-plugins: evening summary of {day}: {}", e.message);
+                Vec::new()
+            })
+        } else {
+            Vec::new()
+        };
         loop {
-            let payload = json!({
+            let mut payload = json!({
                 "source": "core",
                 "summary": "evening",
                 "day": day,
                 "lang": self.lang(),
                 "blocks": blocks,
-            })
-            .to_string();
+            });
+            if by_assistant {
+                payload["style"] = json!(STYLE_ASSISTANT);
+                payload["from"] = json!(utc(u64::try_from(from).unwrap_or(0)));
+                payload["goals"] = json!(goals);
+            }
+            let payload = payload.to_string();
             if payload.len() <= MAX_PAYLOAD {
                 return payload;
             }
@@ -200,21 +248,24 @@ impl Host {
             };
             block.remove("text");
             block.remove("ref");
+            block.remove("no_records");
             block.insert("unavailable".into(), json!("too long for the summary"));
         }
     }
 
     /// Publishes the summary of `day` to the inbox at `socket`, signed with the key of `root`,
-    /// and answers its event id; none when no enabled plugin has a block. An id the inbox
-    /// already holds (a retry after a lost answer) counts as published.
+    /// and answers its event id; none when no enabled plugin has a block, unless the assistant
+    /// writes the summary: the day is more than the blocks. An id the inbox already holds (a retry
+    /// after a lost answer) counts as published.
     fn publish_evening(
         &self,
         root: &Path,
         socket: &Path,
         day: &str,
+        now: i64,
     ) -> Result<Option<String>, String> {
         let blocks = self.evening_blocks(day);
-        if blocks.is_empty() {
+        if blocks.is_empty() && !self.summary_by_assistant() {
             return Ok(None);
         }
         let id = format!("{EVENT_PREFIX}{day}");
@@ -223,7 +274,7 @@ impl Host {
             socket,
             Kind::EveningSummary,
             &id,
-            &self.evening_payload(day, blocks),
+            &self.evening_payload(day, blocks, now),
         )?;
         Ok(Some(id))
     }

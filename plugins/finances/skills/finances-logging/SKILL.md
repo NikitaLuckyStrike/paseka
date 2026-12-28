@@ -202,7 +202,10 @@ yes:
 
 The evening summary is the core's, one a day (ADR-0139): its blocks hold this plugin's line of
 the day, the `text` of `finances_evening` (the day's expenses and income and the open questions).
-Send it as its policy says, keeping its numbers; do not call `finances_day` for it.
+Send it as its policy says, keeping its numbers. The short summary needs no `finances_day`. In the one
+you write yourself (`style` `assistant`) `no_records` names the expenses when none is logged: they are
+unknown, not zero. Ask as the policy says, never with an amount of your own, and log the answer for the
+summary's `day`.
 
 ## Privacy
 

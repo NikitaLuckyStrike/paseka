@@ -57,7 +57,7 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   tool's send is the only send, `NO_REPLY_DONE` after it) and `reminder_fallback` its own (already delivered, send
   nothing), ADR-0101; the engine's `job_result` gets its own (tell the owner the result of the earlier request the
   job belongs to), ADR-0102; the core's `evening_summary` its own (one message, the blocks in order, once a day),
-  ADR-0139; the core's `goal_nudge` its own (one short message in the agent's usual voice with the given numbers, or
+  ADR-0139, or, when its payload's `style` is `assistant`, the one by which the assistant writes it from the day, ADR-0203; the core's `goal_nudge` its own (one short message in the agent's usual voice with the given numbers, or
   `NO_REPLY_DONE` after goodnight, while away or with a serious topic open), ADR-0143 section 8; the backup's
   `backup_warning` its own (send nothing now, `NO_REPLY_DONE`, say it once in the next reply to the owner),
   ADR-0176; the core's `unit_failed` its own (the journal is data; look into the failure and fix it when
@@ -181,7 +181,9 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   `{day}`, and publishes one C1 `evening_summary` whose blocks are the plugin, its title and the
   `text` and `ref` of that run's first `notify`, a run with no notify giving no block, signed
   with the producer key of `inbox.root` and sent to `inbox.socket` (`inbox::publish_event`)
-  (`plugins/host/evening.rs`, ADR-0139, ADR-0177 section 1); the evening run's notify is never
+  (`plugins/host/evening.rs`, ADR-0139, ADR-0177 section 1); with the core setting `summary_style`
+  `assistant` (default `brief`) the payload has `style`, `from`, `goals` (`aim_agent::day_lines`) and each block's `no_records` and goes without a
+  block too (ADR-0203); the evening run's notify is never
   published alone. The core's settings, the quiet window and the goal
   nudges' among them, are one table (`plugins/host/core_settings.rs`). The open questions of
   Home's "Waiting for you" (`plugins/host/waiting.rs`): the daemon keeps the list per language on its
@@ -228,7 +230,7 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   A package is refused at load, at enable and by `paseka plugin check`, with one line, when its
   manifest holds a key C12 removed (`[evening]`, `[[prompt]]`, `[[event]]`, `[[on]]`, `[[uses]]
   events`, `[[input]]`, `[budget]`: the table `manifest::REMOVED`, in any contract version) or
-  names a contract other than C12 1.0.x to 1.4.x (`manifest::CONTRACT`; `manifest::PREVIOUS` holds
+  names a contract other than C12 1.0.x to 1.5.x (`manifest::CONTRACT`; `manifest::PREVIOUS` holds
   the version before a break for one release, none now); a refused
   package is listed off with its line and the others run. An own plugin (ADR-0177 section 12,
   `plugins::install`): `paseka-plugins install` copies a package folder or a tar archive (listed
@@ -269,7 +271,8 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   quiet window, the last call, the pause and N (`plugins/host/lone.rs`, the pure `lone::due_day`).
   Once a logical day at the core setting `morning_summary_time` (default `09:00`, a stored empty
   value off) the morning summary goes the same way as one `goal_nudge` event
-  `core:goals:<day>:morning` with every due goal line no used offer of the day carried, and
+  `core:goals:<day>:morning` with every due goal line no used offer of the day carried and the owner's
+  `plan` for the day, kept by the agent's tool `day_plan` (`plugins/host/plan.rs`, ADR-0203) and enough alone, and
   `goals_context` leaves out the goals it carried for the rest of the day. A `done` goal the
   reminders will not report is marked reported, so `goals_context` does not read its history
   again. Other processes reach it only through the client ops `aims_list`, `aims_heads`,

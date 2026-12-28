@@ -2,8 +2,8 @@
 # `Manifest`; read with the strict TOML subset (ADR-0119): `<key>_en` and `<key>_ru` are one text
 # per language.
 name = "activity"
-version = "0.6.4"
-contract = "1.4.0"
+version = "0.6.5"
+contract = "1.5.0"
 class = "product"
 default_enabled = false
 title_en = "Sport and movement"
@@ -94,7 +94,7 @@ output = "schema/tools.json#/activity_day/output"
 name = "activity_evening"
 kind = "read"
 faces = []
-description_en = "The day's line of the core's evening summary: one notify with each goal against the day; the host calls it at the summary's time."
+description_en = "The day's line of the core's evening summary: one notify with each goal against the day, and `no_records` naming those no entry stands behind; the host calls it at the summary's time."
 description_ru = "Строка дня для вечерней сводки: одно уведомление с каждой целью против дня; хост вызывает его во время сводки."
 input = "schema/tools.json#/activity_evening/input"
 output = "schema/tools.json#/activity_evening/output"

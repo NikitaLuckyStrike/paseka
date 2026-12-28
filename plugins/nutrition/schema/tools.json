@@ -704,7 +704,7 @@
     },
     "output": {
       "type": "object",
-      "description": "{} with one notify event whose text, at most 280 characters in the request's language, is the day's line of the core's evening summary"
+      "description": "{} with one notify event whose text, at most 280 characters in the request's language, is the day's line of the core's evening summary, and whose no_records names the numbers of it that nothing was logged for"
     }
   },
   "nutrition_goals": {

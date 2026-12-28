@@ -176,6 +176,54 @@ fn the_evening_summary_is_sent_once_as_one_message() {
     assert!(!evening.contains("hive_reminder tool"), "{evening}");
 }
 
+/// The prompt of an evening summary with `payload`.
+fn evening_of(payload: &Value) -> String {
+    let packet = json!({"id": "core:evening:2026-01-14", "kind": "evening_summary",
+        "mac": "ab".repeat(32), "payload": payload.to_string(), "source_ts": 1_768_425_300.5,
+        "trust": "untrusted-source-data", "version": 1});
+    model_text(&row(
+        "core:evening:2026-01-14",
+        &"cd".repeat(32),
+        packet.to_string().as_bytes(),
+    ))
+    .expect("evening")
+}
+
+#[test]
+fn the_payloads_style_chooses_who_writes_the_evening_summary() {
+    let brief = evening_of(&json!({"day": "2026-01-14", "blocks": []}));
+    let other = evening_of(&json!({"day": "2026-01-14", "style": "brief", "blocks": []}));
+    for text in [&brief, &other] {
+        assert!(
+            text.contains("then each block in order under its title"),
+            "{text}"
+        );
+        assert!(text.contains("no other topics"), "{text}");
+        assert!(!text.contains("you write it yourself"), "{text}");
+    }
+    let own = evening_of(&json!({"day": "2026-01-14", "style": "assistant", "blocks": []}));
+    for line in [
+        "the owner chose that you write it yourself, about the day",
+        "If the owner said goodnight or asked for silence, return exactly NO_REPLY_DONE",
+        "with no block the summary still goes out",
+        "Skip a source that is missing or fails",
+        "Leave out what the two of you already discussed or settled",
+        "A number named in `no_records` is unknown: never write it",
+        "Food, only when a module that keeps meals has a block",
+        "Money, only when a module that keeps expenses has a block",
+        "never name an amount they did not give",
+        "what they plan for tomorrow",
+        "nor what the owner declined to answer",
+        "never press, shame or judge",
+        "log a meal or an expense only after the owner confirms it",
+        "keep them with the tool day_plan",
+        "you never send a second one",
+    ] {
+        assert!(own.contains(line), "{line}: {own}");
+    }
+    assert!(!own.contains("no other topics"), "{own}");
+}
+
 #[test]
 fn the_lone_goal_nudge_is_one_short_message_or_silence() {
     let nudge = text_of("goal_nudge");

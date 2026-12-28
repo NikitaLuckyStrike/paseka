@@ -10,8 +10,9 @@
 //!
 //! The morning summary goes the same way once per logical day at the core setting
 //! `morning_summary_time`: one `goal_nudge` event of every core goal line due then that no reply
-//! of the day carried, under the same filters and N. The due-day message and the morning summary
-//! write no audit line while the goal nudges or the goals' reminders are off.
+//! of the day carried, under the same filters and N, and of the owner's plans for the day
+//! (`plan`, ADR-0203), which go whatever the filters say. The due-day message and the morning
+//! summary write no audit line while the goal nudges or the goals' reminders are off.
 //!
 //! The decisions are the pure [`lone`] and [`due_day`] over a [`Moment`], so they are tested
 //! with a fake clock.
@@ -245,10 +246,22 @@ impl Host {
 
     /// Decides and sends the morning summary of the logical day of `now` as
     /// [`Host::lone_message`] does the lone one, at [`Host::morning_at`]: every core goal line
-    /// due then that no used offer of the day carried. A time missed while the host was down is
+    /// due then that no used offer of the day carried, and the owner's plans for the day, which
+    /// alone are enough for it. A time missed while the host was down is
     /// decided at its first pass of that day. None while it is off or without an inbox.
     pub fn morning_summary(&self, now: i64) -> Option<i64> {
         self.separate(now, Message::Morning)
+    }
+
+    /// The `HH:MM` of the morning summary that will still carry the plans of the logical day `day`;
+    /// none when it is off, that day's was decided or no inbox is configured.
+    pub(super) fn morning_to_come(&self, day: &str) -> Option<String> {
+        self.settings.inbox.as_ref()?;
+        let last = lock(&self.registry).state(LAST_MORNING).ok().flatten();
+        if last.is_some_and(|last| last.as_str() >= day) {
+            return None;
+        }
+        Some(self.core_value(MORNING_TIME)).filter(|time| !time.is_empty())
     }
 
     /// The time of `message`'s decision in the logical day of `now`; none while it is off.
@@ -333,8 +346,14 @@ impl Host {
                 return Some(now + RETRY);
             }
         };
+        // What the owner planned for the day goes whatever the goals' filters say: they named it
+        // for this message, and it is no nudge.
+        let plan = (message == Message::Morning)
+            .then(|| self.plan_of(&day))
+            .flatten();
         let mut items = match self.decide(now, &day, message, &told) {
             Ok(items) => items,
+            Err(_) if plan.is_some() => Vec::new(),
             Err(skip) => {
                 if message == Message::Lone || skip != LoneSkip::Off {
                     self.audit(
@@ -349,14 +368,16 @@ impl Host {
         let id = message.id(&day);
         // An id the inbox already holds (a retry after a lost answer) counts as published.
         let payload = if message == Message::Morning {
-            self.morning_payload(&day, &mut items)
+            self.morning_payload(&day, &mut items, plan.as_deref())
         } else {
             self.lone_payload(&day, &items)
         };
         match crate::inbox::publish_event(&root, &socket, Kind::GoalNudge, &id, &payload) {
             Ok(()) => {
                 self.audit("core", &format!("{name} of {day} published as {id}"));
-                self.count_used(&id, &day, &items, now);
+                if !items.is_empty() {
+                    self.count_used(&id, &day, &items, now);
+                }
                 self.decided(key, &day);
                 Some(tomorrow)
             }
@@ -407,18 +428,26 @@ impl Host {
     }
 
     /// The payload of the morning summary of `day`: that of [`Host::lone_payload`] with
-    /// `summary` `morning`, its last items dropped while it is over `MAX_PAYLOAD`. A dropped
-    /// line stays due.
-    fn morning_payload(&self, day: &str, items: &mut Vec<GoalOfferEntry>) -> String {
+    /// `summary` `morning` and the owner's `plan` for the day when there is one, its last items
+    /// dropped while it is over `MAX_PAYLOAD`. A dropped line stays due.
+    fn morning_payload(
+        &self,
+        day: &str,
+        items: &mut Vec<GoalOfferEntry>,
+        plan: Option<&str>,
+    ) -> String {
         loop {
-            let payload = json!({
+            let mut payload = json!({
                 "source": "core",
                 "summary": "morning",
                 "day": day,
                 "lang": self.lang(),
                 "items": items,
-            })
-            .to_string();
+            });
+            if let Some(plan) = plan {
+                payload["plan"] = json!(plan);
+            }
+            let payload = payload.to_string();
             if payload.len() <= MAX_PAYLOAD || items.len() <= 1 {
                 return payload;
             }

@@ -19,7 +19,7 @@ The core's skills:
 | `hive-tasks` | tasks, reminders and recurring checks on the hive |
 | `mail-triage` | going through the inbox, summaries and reply drafts |
 | `inbound-documents` | documents, scans and files you send: filing, reading, deadlines and obligations |
-| `daily-briefings` | the morning and evening briefing |
+| `daily-briefings` | the morning and evening briefing, and where the answers to the evening summary go |
 | `grounded-search` | research with a source for every claim |
 
 An upgrade rewrites `core/` to the new release's skills and removes a core skill the release no

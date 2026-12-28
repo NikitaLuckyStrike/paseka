@@ -7,8 +7,8 @@
 //! (`waiting`), the connectors' live state (`connectors`, ADR-0159 section 6), the core data
 //! types from their writers to their readers (`data`, ADR-0160, ADR-0167), the removal of a
 //! package with its types (`remove`, ADR-0167 section 9), the plugins' days of the
-//! dashboard's calendar (`days`, ADR-0187), and the client ops of the core's goals (`aim_ops`,
-//! ADR-0189 section 3).
+//! dashboard's calendar (`days`, ADR-0187), the owner's plans for a coming day (`plan`, ADR-0203),
+//! and the client ops of the core's goals (`aim_ops`, ADR-0189 section 3).
 
 pub mod aim_agent;
 pub mod aim_feed;
@@ -23,6 +23,7 @@ pub mod important;
 pub mod jobs;
 pub mod lone;
 pub mod notify;
+pub mod plan;
 pub mod remove;
 pub mod waiting;
 
