@@ -107,13 +107,14 @@ In `pointers` its hint is `there is an unprocessed record about <entity> (<kind>
 disputed)`, one pointer per entity and none for a record without an entity. A `search` that finds
 only records is no miss.
 
-Once settled, a record from a curated document (a `source_ref` that names no conversation,
-archive item, session, import or internet page) stays in the lexical index as a passage, so an
-identifier the night's facts dropped (a URL, a path, a phone) is still found (ADR-0055,
-amendment of 2026-12-13). A passage answers a request at any valid time known at or after its
-processing, while it is not forgotten and, when private, only with `private`. In `search` it is
-a fact `seed:<seq>` with `passage: true` and the document's `source_ref`, ranked in the same
-list as facts; `pointers` never returns it.
+Once settled, a record from a curated document (a `source_ref` that is the path of a file, with
+or without a `#section`; free text about a message is none) stays in the lexical index as a
+passage, so an identifier the night's facts dropped (a URL, a path, a phone) is still found
+(ADR-0055, amendments of 2026-12-13 and 2026-12-28). A passage answers a request at any valid time
+known at or after its processing, while it is not forgotten, while one of the facts it gave, if any,
+is not refuted and, when private, only with `private`. In `search` it is a fact `seed:<seq>` with
+`passage: true` and the document's `source_ref`, ranked in the same list as facts; `pointers` never
+returns it.
 
 ## Running the daemon
 

@@ -12,8 +12,8 @@
 //! `garden_places_search` and its writes `garden_places_write`, `garden_places_verdict` and `garden_places_profile`.
 //! Search and pointers answer with facts and with the seedbed records not yet processed and not
 //! forgotten, marked `unprocessed`; search also with the processed records of curated documents
-//! not forgotten, marked `passage`. Made for a person's `view`, they answer only the facts that
-//! person sees and no record; every other method is the owner's. A search miss is queued in the
+//! neither forgotten nor refuted, marked `passage`. Made for a person's `view`, they answer only the
+//! facts that person sees and no record; every other method is the owner's. A search miss is queued in the
 //! miss outbox ([`crate::miss`]); a pointers miss is not. The pinned core profile (tier a) is
 //! a file, rendered by [`crate::profile`].
 
@@ -631,7 +631,7 @@ impl<R: Retriever> Garden<R> {
     /// a fact `seed:<seq>` marked `unprocessed`, and `disputed` with `conflicts_with` when it
     /// disputes a current fact, until it is processed and, unless its evidence is a history item,
     /// the judge has settled the facts it became; from then on a record of a curated document is
-    /// one marked `passage`.
+    /// one marked `passage`, unless every fact it gave is refuted.
     /// Secret-pointer and private facts only with `private`. A non-trivial query that finds
     /// neither facts nor records is queued as a miss ([`miss::queue`]) unless `no_miss` is set;
     /// a trivial prompt (a greeting, an acknowledgement, a slash command) gets nothing and no

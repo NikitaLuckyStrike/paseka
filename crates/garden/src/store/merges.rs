@@ -9,7 +9,7 @@ use super::entities::{
     Standing, decode_attrs, encode_attrs, live_entity, load_entity, norm, refs, standing,
     write_aliases,
 };
-use super::facts::{close, copy_id, overlap, write_copy};
+use super::facts::{close, copy_id, overlap, stem, write_copy};
 use super::lexical::{reindex_entity, reindex_seeds};
 use super::rows::{FACT_COLS, exists, load_fact, query_facts};
 use super::unit::Unit;
@@ -984,13 +984,12 @@ pub(super) fn standing_copies(
     let stored = |id: &FactId| {
         load_fact(c, id)?.ok_or_else(|| StoreError::Corrupt(format!("journaled copy {}", id.0)))
     };
-    let stem = |f: &Fact| f.id.0.split('~').next().map(str::to_owned);
     let mut out = Vec::with_capacity(pairs.len());
     for (original, copy) in pairs {
         let mut f = stored(copy)?;
         while let Some(by) = &f.superseded_by {
             let next = stored(by)?;
-            if next.entity == f.entity || stem(&next) != stem(&f) {
+            if next.entity == f.entity || stem(&next.id) != stem(&f.id) {
                 break;
             }
             f = next;
