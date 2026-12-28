@@ -330,6 +330,7 @@ mod tests {
             expires_at: None,
             pinned: None,
             proof_count: Some(1),
+            statements: None,
             recheck_before_acting: None,
             unprocessed: None,
             passage: None,

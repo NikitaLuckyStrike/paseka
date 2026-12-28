@@ -47,11 +47,12 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   `SCHEMA_26` (the checked facts and the questions of whole cards, ADR-0202), `SCHEMA_27` (the
   compared places of residence, ADR-0202 section 5), `SCHEMA_28` (the identifiers of people and
   those each split moved, ADR-0178 section 11), `SCHEMA_29` (the answers of who a person is,
-  ADR-0202 section 4, with `merge_journal.into_name`) and `SCHEMA_30` (the index on
-  `reconcile_judgement(proposal)`, by which each digest item finds its note),
+  ADR-0202 section 4, with `merge_journal.into_name`), `SCHEMA_30` (the index on
+  `reconcile_judgement(proposal)`, by which each digest item finds its note) and `SCHEMA_31`
+  (`source_kind`, `takes_back` and `owner_decided` of `edge_proposal`, ADR-0046 section 5),
   created whole in an empty database in one transaction;
-  `SCHEMA_VERSION` is 30. A store of version 17 to 29 is upgraded at open, in one immediate
-  transaction, by the same `SCHEMA_18` to `SCHEMA_30`, so it ends with the schema a fresh store gets; an
+  `SCHEMA_VERSION` is 31. A store of version 17 to 30 is upgraded at open, in one immediate
+  transaction, by the same `SCHEMA_18` to `SCHEMA_31`, so it ends with the schema a fresh store gets; an
   older or newer store is refused. Stores of alpha.9 must keep opening: a
   later schema change bumps the version and upgrades stores of 17 and every later version the
   same way. Secret facts never reach `fact_fts` or `fact_vectors`.
@@ -84,10 +85,15 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
 - `person` answers C7 `person` and `person_facts` (ADR-0199). The value of an attribute is chosen
   at the read and nothing is written. `edge::stated_at` is the one time a value was last said: the
   sources of the fact and `edge_proposal.said_at` of its duplicates, over the versions it carries
-  on (`edge::carried`, the one walk back over them). Whoever writes a `duplicate` row sets `said_at`
-  and `source_ref`. Which attributes last is `paseka-lasting`'s
+  on (`edge::carried` walks back over them). Whoever writes a `duplicate` row sets `said_at`,
+  `source_ref` and `source_kind`. Which attributes last is `paseka-lasting`'s
   alone, and so is which are rules of the assistant's work: the owner's card, parts, counts,
   contradictions and summary leave those out, and `search` does not.
+- `statements` counts who stated a fact, C7 `Fact.statements` (ADR-0046 section 5), and tells
+  whether it takes something back. It walks from the fact to its original and to each version that
+  gave way to one with the same `edge::normalise`d text or by a judge's merge that stands. The
+  proof row of a merge is not counted, since the merged fact brings its own statement. Both queries
+  run per fact of an answer: keep them on their indexes (`statements_plans_search_every_table_by_key`).
 - `summary` answers C7 `summary_take` and `summary_done` and keeps `person_summaries` (ADR-0199
   section 7). `summary::grounds` is the one rule of which facts a summary may rest on: the take
   offers them, their set is the `basis` the done checks, and `summary::shown`, the one read behind
@@ -384,8 +390,8 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   ranking alone and passes the same `PointerGate`. `api` answers a record as a C7 `Fact` or
   `Pointer` with `fact_id` its ref and `unprocessed`, a passage (`SeedRecord::settled_by` the
   request's time) as a `Fact` with `passage` and as no pointer, never with `pinned`,
-  `proof_count` or `recheck_before_acting`; a record pointer is about its resolved entity as it stands after a
-  merge, else its name as written, trimmed and keyed after `edge::normalise`, and a record with
+  `proof_count`, `statements` or `recheck_before_acting`; a record pointer is about its resolved
+  entity as it stands after a merge, else its name as written, trimmed and keyed after `edge::normalise`, and a record with
   neither gets none (ADR-0055 section 3). `search::pointers` resolves the entity, name and kind
   of every pointer, for facts and records alike; `api` only formats them.
 - A request embeds only its own query, cut by `search::dense_query`, on a scoped thread of its
@@ -436,7 +442,7 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
 - The night's judge (ADR-0096) runs in `paseka-engine night`, never here: `judge` is the
   garden's side. `reconcile_take` hints again the facts whose hints are all closed
   (`judge::hint_again`), gives the due lexical hints, then reads the `hinted` facts
-  with their current hints and `takes_back`, the mark of the queued candidate.
+  with their current hints and `takes_back` (`statements::takes_back`).
   `reconcile_done` checks every item before it applies any (`judge::check`: a fact that neither
   waits with hints nor was judged is `not_found`, a verdict on a fact not among its hints
   `invalid_request`), adds the judge's `stats` to the counters, then runs `judge::apply` per
@@ -445,8 +451,8 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   `reconcile_judgement` row; only without one are supersedes applied by `edge::source_rank`
   (`Edge::retract` of the hint, kept outside the new fact's interval), one the rank forbids
   becoming a contradiction; only without either is the first duplicate applied, the new fact
-  retracted in favour of the hint with a `duplicate` proof row, and never for a fact that takes
-  something back; a verdict on a hint or fact no
+  retracted in favour of the hint with a `duplicate` proof row, and never when the fact or the hint
+  takes something back; a verdict on a hint or fact no
   longer current is `stale`, others `not_applied`. Every verdict is a `reconcile_judgement` row
   (the audit: both ids, entity, relation, what was applied, note, judge, basis, embedder,
   time), the fact a `reconcile_judged` row, and it leaves the queue; a fact judged before

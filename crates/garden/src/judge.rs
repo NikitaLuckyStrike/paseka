@@ -12,7 +12,10 @@ use rusqlite::{Connection, OptionalExtension, params};
 use crate::edge::{Edge, EdgeConfig, EdgeError, bump, source_rank, stated_at};
 use crate::model::{Entity, EntityId, Fact, FactId, SourceKind, UnixTime};
 use crate::search::Basis;
-use crate::store::{LinkReason, Store, StoreError, add_sources, link, overlap, unlink};
+use crate::statements;
+use crate::store::{
+    LinkReason, Store, StoreError, add_sources, link, overlap, source_kind_str, unlink,
+};
 use crate::wire::c7;
 
 /// Upper bounds in seconds of the buckets of the time from a fact's recording to its judgement;
@@ -167,20 +170,20 @@ pub fn hint_again(
 ///
 /// Failures of the store.
 pub fn waiting(store: &Store, after: i64, limit: usize) -> Result<Vec<Waiting>, EdgeError> {
-    let rows: Vec<(i64, String, String)> = store
+    let rows: Vec<(i64, String)> = store
         .conn()
         .prepare(
-            "SELECT rowid, fact, candidate FROM reconcile_queue
+            "SELECT rowid, fact FROM reconcile_queue
              WHERE state = 'hinted' AND rowid > ?1
              ORDER BY rowid LIMIT ?2",
         )?
         .query_map(
             params![after, i64::try_from(limit).unwrap_or(i64::MAX)],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )?
         .collect::<Result<_, _>>()?;
     let mut out = Vec::with_capacity(rows.len());
-    for (seq, id, candidate) in rows {
+    for (seq, id) in rows {
         let fact = store
             .fact(&FactId(id.clone()))?
             .ok_or_else(|| EdgeError::Corrupt(id.clone()))?;
@@ -197,6 +200,7 @@ pub fn waiting(store: &Store, after: i64, limit: usize) -> Result<Vec<Waiting>, 
         if fact.superseded_at.is_some() || current.is_empty() {
             continue;
         }
+        let takes_back = statements::takes_back(store, &fact)?;
         out.push(Waiting {
             seq,
             fact,
@@ -204,17 +208,10 @@ pub fn waiting(store: &Store, after: i64, limit: usize) -> Result<Vec<Waiting>, 
             hints: current,
             basis,
             model,
-            takes_back: takes_back(&id, &candidate)?,
+            takes_back,
         });
     }
     Ok(out)
-}
-
-/// Whether the queued `candidate` of `fact` takes something back; one without the mark does not.
-fn takes_back(fact: &str, candidate: &str) -> Result<bool, EdgeError> {
-    let candidate: serde_json::Value = serde_json::from_slice(candidate.as_bytes())
-        .map_err(|_| EdgeError::Corrupt(fact.to_owned()))?;
-    Ok(candidate["takes_back"] == true)
 }
 
 /// The hints of `fact`, best first, with their basis and model.
@@ -593,8 +590,8 @@ enum Rests {
 
 impl Applied {
     /// Applies verdict `v` on the new `fact` (queued with `candidate`) at `now` after the ones
-    /// before it, by the precedence of [`apply`]. A fact that takes something back is never a proof
-    /// of the fact it is called a duplicate of.
+    /// before it, by the precedence of [`apply`]. Neither of the two is a proof of the other when one
+    /// takes something back.
     fn apply(
         &mut self,
         edge: &mut Edge<'_>,
@@ -616,7 +613,10 @@ impl Applied {
         let Some(hint) = hint.filter(|_| new_current) else {
             return Ok(Did::of(c7::ReconcileApplied::Stale, None));
         };
-        if v.relation == c7::ReconcileRelation::Duplicate && takes_back(&id.0, candidate)? {
+        if v.relation == c7::ReconcileRelation::Duplicate
+            && (statements::takes_back(edge.store(), fact)?
+                || statements::takes_back(edge.store(), &hint)?)
+        {
             return Ok(Did::of(c7::ReconcileApplied::NotApplied, None));
         }
         let apart = match v.relation {
@@ -855,14 +855,22 @@ fn dispute(
 }
 
 /// A proof of `earlier` from the evidence of its repeat `new`: a decided `duplicate` proposal row
-/// naming it, said when `new` last was, which [`crate::edge::proof_count`] counts; its row.
+/// naming it, of the kind of `new` and said when `new` last was, which [`crate::edge::proof_count`]
+/// counts; its row.
 fn proof(edge: &Edge<'_>, earlier: &FactId, new: &Fact, now: UnixTime) -> Result<i64, EdgeError> {
     let said_at = stated_at(edge.store(), &new.id)?;
     let conn = edge.store().conn();
     conn.execute(
-        "INSERT INTO edge_proposal (status, fact_id, source_ref, created_at, resolved_at, said_at)
-         VALUES ('duplicate', ?1, ?2, ?3, ?3, ?4)",
-        params![earlier.0, new.provenance.source_ref, now, said_at],
+        "INSERT INTO edge_proposal (status, fact_id, source_ref, created_at, resolved_at, said_at,
+             source_kind)
+         VALUES ('duplicate', ?1, ?2, ?3, ?3, ?4, ?5)",
+        params![
+            earlier.0,
+            new.provenance.source_ref,
+            now,
+            said_at,
+            source_kind_str(new.provenance.kind)
+        ],
     )?;
     Ok(conn.last_insert_rowid())
 }

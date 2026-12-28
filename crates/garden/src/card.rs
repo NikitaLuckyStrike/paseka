@@ -16,6 +16,7 @@ use crate::judge::{self, OpenConflicts};
 use crate::model::{Entity, EntityId, EntityKind, Fact, FactId, UnixTime};
 use crate::people::{CLOSE, ENVELOPE, IMPORTANT, MAX_PAGE_BYTES};
 use crate::person::{self, NEWEST, takes};
+use crate::statements;
 use crate::store::{self, SplitInto, SplitOrder, Store, StoreError};
 use crate::summary::usable;
 use crate::wire::c7;
@@ -378,7 +379,8 @@ fn settle(
         relation,
         note: Some(f.note.clone()),
     };
-    let candidate = serde_json::to_string(&candidate(&fact))
+    let takes_back = statements::takes_back(store, &fact)?;
+    let candidate = serde_json::to_string(&candidate(&fact, takes_back))
         .map_err(|e| StoreError::Invalid(format!("candidate does not serialize: {e}")))?;
     let mut edge = Edge::new(store, config);
     let paired = judge::apply_pair(&mut edge, &fact, &candidate, &verdict, judge, now)?;
@@ -430,8 +432,9 @@ fn ask(
     Ok(c.last_insert_rowid().unsigned_abs())
 }
 
-/// The candidate a digest item of the stored `fact` carries. A card holds no secret fact.
-fn candidate(fact: &Fact) -> c7::ProposeRequest {
+/// The candidate a digest item of the stored `fact` carries, marked when it `takes_back` something. A
+/// card holds no secret fact.
+fn candidate(fact: &Fact, takes_back: bool) -> c7::ProposeRequest {
     c7::ProposeRequest {
         fact: fact.text.clone(),
         entity: Some(fact.entity.0.clone()),
@@ -449,7 +452,7 @@ fn candidate(fact: &Fact) -> c7::ProposeRequest {
         private: (fact.sensitivity == crate::model::Sensitivity::Private).then_some(true),
         pin: None,
         identifiers: None,
-        takes_back: None,
+        takes_back: takes_back.then_some(true),
     }
 }
 

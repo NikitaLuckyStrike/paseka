@@ -103,9 +103,9 @@ and correct on their own initiative, and an agent may offer it, but no routine m
   gives lexical hints to the waiting facts due for them (section 1), then returns the hinted
   facts in queue order:
   `{seq, entity, entity_name, fact: Fact, hints: [Fact], basis, embedder?, takes_back?}`, each `Fact`
-  as `search` returns it with its `fact_id`. `takes_back` is the mark of the queued candidate (C7
-  0.37.0): the fact says that something held true or said before is not so, was not said or was a
-  guess (ADR-0078 section 3). A candidate queued without it is unmarked. A secret pointer is never
+  as `search` returns it with its `fact_id`. `takes_back` is the mark kept with the fact's
+  statements (C7 0.37.0): the fact says that something held true or said before is not so, was not
+  said or was a guess (ADR-0078 section 3). A candidate proposed without it is unmarked. A secret pointer is never
   queued, never a hint.
 - `reconcile_done {judge, items: [{fact_id, verdicts: [{hint, relation, note?}]}], stats?}` with
   `relation` one of `duplicate`, `supersedes`, `contradiction`; a hint without a verdict is
@@ -130,8 +130,10 @@ and correct on their own initiative, and an agent may offer it, but no routine m
     applied as a contradiction.
   - **duplicate**: the new fact is retracted in favour of the hint, **the earlier wording is
     kept**, and the hint's `proof_count` rises by one through a `duplicate` proposal row with
-    the new fact's `source_ref`, as for an intake duplicate. On a fact that takes something back
-    it is `not_applied`: a refutation is no proof of what it refutes.
+    the new fact's `source_ref` and kind of source, as for an intake duplicate. The hint's
+    `statements` count the new fact with its own repetitions (ADR-0046 section 5). When either of
+    the two takes something back it is `not_applied`, in the check of a card (ADR-0202) too: a
+    refutation is no proof of what it refutes.
   - Precedence inside one item: every contradiction is recorded; only without one are the
     supersedes applied; only without either is the first duplicate (by hint rank) applied. A
     verdict that does not apply is recorded `not_applied`, one whose hint or new fact is no
