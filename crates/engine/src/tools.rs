@@ -73,7 +73,7 @@ pub use terminal::{
 pub(crate) use terminal::{Running, rejected, strip_ansi};
 use tracker::Shared;
 pub use view_image::{Shown, ViewImage};
-pub use walk::MAX_SCAN_ENTRIES;
+pub use walk::{MAX_HELD_ENTRIES, MAX_SCAN_ENTRIES, MAX_SCAN_TIME};
 
 use crate::skills::Skills;
 

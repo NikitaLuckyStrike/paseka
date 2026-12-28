@@ -15,8 +15,8 @@ use fake_gateway::{Scratch, dead};
 use paseka_contracts::generated::c4g;
 use paseka_engine::tools::redact::Redactor;
 use paseka_engine::tools::{
-    Context, DEDUP_STATUS_MESSAGE, Interrupt, KILL_GRACE, MAX_CONTENT_CHARS, MAX_LINE_LENGTH,
-    MAX_LINES, MAX_OUTPUT_CHARS, MAX_READ_CHARS, MAX_SCAN_BYTES, MAX_TIMEOUT_SECS,
+    Context, DEDUP_STATUS_MESSAGE, Interrupt, KILL_GRACE, MAX_CONTENT_CHARS, MAX_HELD_ENTRIES,
+    MAX_LINE_LENGTH, MAX_LINES, MAX_OUTPUT_CHARS, MAX_READ_CHARS, MAX_SCAN_BYTES, MAX_TIMEOUT_SECS,
     MAX_TOOL_ERROR_CHARS, Output, Registry, SPILL_CAP_CHARS, Tool, sanitize_tool_error, tool_error,
 };
 use serde_json::{Map, Value, json};
@@ -2972,9 +2972,79 @@ fn search_files_stops_at_the_byte_scan_limit() {
         body,
         json!({"total_count": 1, "matches": [
             {"path": "./a.txt", "line": 1, "content": "hit"},
-        ], "truncated": true, "limit_reason": "scan_limit"})
+        ], "truncated": true, "limit_reason": "scan_limit", "_incomplete": "NOT EVERYTHING WAS \
+           SEARCHED: the search goes in name order and stopped at ./b.txt, since it read 32 MiB of \
+           file content, the most one call reads. What comes from there on was not searched, so a \
+           match may still be there. Search the subdirectories one by one with `path`, or read \
+           fewer files with a `file_glob` such as '*.md'. A file larger than that is for terminal: \
+           `grep -nE <pattern> <file>`."})
     );
-    assert!(hint.is_some());
+    assert_eq!(hint, None, "no higher offset has more");
+    // More matches than the page shows: here a higher offset does have more.
+    tree(&dir, &[("a.txt", "hit\nhit\n")]);
+    let input = json!({"pattern": "hit", "limit": 1, "context": 1});
+    let (body, hint) = search(&dir.0, input);
+    assert_eq!(body["total_count"], 2);
+    assert!(body["_incomplete"].is_string(), "{body}");
+    assert!(hint.is_some_and(|hint| hint.contains("Use offset=1")));
+}
+
+/// `count` small files in directories of 250 under `dir/notes`, and `late.txt` after them all.
+fn many_files(dir: &Scratch, count: usize) {
+    for n in 0..count {
+        let folder = dir.path(&format!("notes/{:03}", n / 250));
+        if n % 250 == 0 {
+            fs::create_dir_all(&folder).unwrap();
+        }
+        fs::write(folder.join(format!("{n:05}.txt")), "nothing\n").unwrap();
+    }
+    tree(dir, &[("notes/zzz/late.txt", "the needle\n")]);
+}
+
+#[test]
+fn search_files_finds_the_last_of_more_than_20000_files_in_one_call() {
+    let dir = Scratch::new();
+    many_files(&dir, 20_500);
+    let (body, _) = search(&dir.0, json!({"pattern": "needle"}));
+    assert_eq!(
+        body,
+        json!({"total_count": 1, "matches": [
+            {"path": "./notes/zzz/late.txt", "line": 1, "content": "the needle"},
+        ]})
+    );
+    let (body, _) = search(&dir.0, json!({"pattern": "late*", "target": "files"}));
+    assert_eq!(
+        body,
+        json!({"total_count": 1, "files": ["./notes/zzz/late.txt"]})
+    );
+}
+
+#[test]
+fn search_files_names_the_directory_it_could_not_search_and_how_to_go_on() {
+    let dir = Scratch::new();
+    tree(&dir, &[("a.txt", "x\n"), ("z.txt", "needle\n")]);
+    fs::create_dir(dir.path("flat")).unwrap();
+    for n in 0..=MAX_HELD_ENTRIES {
+        fs::write(dir.path(&format!("flat/{n}")), "").unwrap();
+    }
+    for (input, command) in [
+        (json!({"pattern": "needle"}), "`grep -rnE <pattern> <dir>`"),
+        (
+            json!({"pattern": "z.txt", "target": "files"}),
+            "`find <dir> -name <glob>`",
+        ),
+    ] {
+        let (body, hint) = search(&dir.0, input);
+        assert_eq!(body["total_count"], 0);
+        assert_eq!(body["limit_reason"], "scan_limit");
+        let note = body["_incomplete"].as_str().unwrap();
+        for part in ["NOT EVERYTHING WAS SEARCHED", "stopped at ./flat,", command] {
+            assert!(note.contains(part), "{note}");
+        }
+        assert_eq!(hint, None);
+    }
+    let (body, _) = search(&dir.0, json!({"pattern": "needle", "path": "z.txt"}));
+    assert_eq!(body["total_count"], 1);
 }
 
 #[test]
