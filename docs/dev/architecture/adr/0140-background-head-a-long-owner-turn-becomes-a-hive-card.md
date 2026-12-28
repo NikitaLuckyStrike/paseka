@@ -254,6 +254,17 @@ is it going" from it and steers the turn through the card (section 6).
   run within `poll_s`.
 - The owner session's current head receives the event when the session is free and tells the owner
   the result, as it does for every card today. It does not run the task again unasked.
+- That turn tells the result and starts no work (amendment of 2026-12-28). In one week 70 of 192 such
+  turns called tools first, most of them to check what the detached turn had already done, because
+  the event read as the report of a foreign task: "never claim done without evidence", `next_actor`
+  `secretary` and a command to read the card. A `task_result` of a card of class `turn` therefore has
+  a prompt of its own (`paseka_core::prompt`): the answer is the assistant's own, to be told now in
+  the light of what was said since, with what is missing said plainly, or `NO_REPLY_DONE` when the
+  owner has it already. The engine's policy `turn-result` refuses every tool of that turn but
+  `react_to_message`, and `hive_show` and `hive_file` when the hive cut the answer; the request still
+  lists all tools, since another list would lose the session's prompt cache. The answer still goes
+  through the active head: nothing is sent to the chat past it. Results of other cards, questions,
+  reminders, watchdog alerts and the tellings of section 12 keep their prompts and tools.
 - A result is delivered once: the card's result is written once, and a re-published event with the
   same id changes nothing (C1 idempotence).
 

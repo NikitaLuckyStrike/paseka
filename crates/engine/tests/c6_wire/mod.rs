@@ -327,10 +327,20 @@ pub(crate) fn until_ended(turn: &str, mut read: impl FnMut() -> TurnReport) -> T
 }
 
 pub(crate) fn inject(socket: &Path, event_id: &str, attempt: u64) -> InjectResponse {
+    inject_prompt(socket, event_id, attempt, &format!("RESULT of {event_id}."))
+}
+
+/// [`inject`] of the event's `prompt`.
+pub(crate) fn inject_prompt(
+    socket: &Path,
+    event_id: &str,
+    attempt: u64,
+    prompt: &str,
+) -> InjectResponse {
     let body = json!({
         "event_id": event_id,
         "kind": "task_result",
-        "prompt": format!("RESULT of {event_id}."),
+        "prompt": prompt,
         "lease": "0123abcd",
         "attempt": attempt,
     });

@@ -46,6 +46,11 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   one place that decides who may ask for urgent work: a tool call whose arguments set `urgent` to
   `true`, such as `hive_create`'s, is refused unless the turn is `Origin::TopLevelOwner`. An
   owner-designed addition, not a port.
+- The policy `turn-result` (`src/policy/turn_result.rs`, ADR-0140 section 5), always in the chain,
+  refuses every tool but `react_to_message` in the turn whose input is the `task_result` of a card
+  of class `turn`: the answer is there, and the turn only tells it. An answer the hive cut may be
+  read with `hive_show` and `hive_file`. The tool definitions stay as they are, so that the
+  session's prompt cache holds. An owner-designed addition, not a port.
 - The policy `wide-walk` (`src/policy/wide_walk.rs`, ADR-0016 section 17), always in the chain,
   refuses a `terminal` command that walks the root, `/home` or a whole home folder (`find`, `du`,
   `grep -r`, `ls -R`, `tree`, `fd`, `rg`, also behind `sudo`, `timeout`, `ssh` or `sh -c`) and says

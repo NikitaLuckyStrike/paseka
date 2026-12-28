@@ -867,8 +867,17 @@ pub(super) fn static_fallback_summary(
 }
 
 /// Whether `text` is a hive event.
-pub(super) fn is_hive_event(text: &str) -> bool {
+pub(crate) fn is_hive_event(text: &str) -> bool {
     lstrip(text).starts_with(HIVE_EVENT_PREFIX)
+}
+
+/// The data of the background event `text`: the JSON object on its last line that starts one.
+pub(crate) fn event_data(text: &str) -> Option<Map<String, Value>> {
+    text.lines()
+        .rev()
+        .map(py_strip)
+        .find(|line| line.starts_with('{'))
+        .and_then(|line| serde_json::from_slice(line.as_bytes()).ok())
 }
 
 /// The pointer a stub of message `n` ends with.
@@ -879,12 +888,7 @@ pub(super) fn pointer(n: u64) -> String {
 /// The one-line stub of the hive event `text`, message `n`: its kind, id and the head of its
 /// source text, its length and the pointer to its full text.
 pub(super) fn event_stub(text: &str, n: u64) -> String {
-    let payload = text
-        .lines()
-        .rev()
-        .map(py_strip)
-        .find(|line| line.starts_with('{'))
-        .and_then(|line| serde_json::from_slice::<Map<String, Value>>(line.as_bytes()).ok());
+    let payload = event_data(text);
     let field = |key: &str| {
         payload
             .as_ref()
