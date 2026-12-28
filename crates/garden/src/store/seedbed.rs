@@ -26,13 +26,16 @@ pub const HISTORY_REF_PREFIX: &str = "archive:";
 pub(super) fn document_record() -> &'static str {
     // SQLite is built without JSON functions; serde writes the candidate's field as
     // `"source_ref":"<ref>"`, which a quote escaped inside another string never forms. The
-    // innermost query drops the escaped quotes, so the next one ends the ref.
+    // innermost query drops the escaped quotes, so the next one ends the ref. Each `LIMIT` keeps
+    // SQLite from flattening its query, which copies the nested expressions into every use and
+    // multiplies the memory a statement compiles in.
     r#"EXISTS (SELECT 1 FROM (
         SELECT path, rtrim(path, replace(path, '.', '')) AS stem FROM (
             SELECT substr(ref, 1, instr(ref || '#', '#') - 1) AS path FROM (
                 SELECT substr(said, 1, instr(said, '"') - 1) AS ref FROM (
                     SELECT replace(substr(s.candidate,
-                        instr(s.candidate, '"source_ref":"') + 14), '\"', '') AS said))))
+                        instr(s.candidate, '"source_ref":"') + 14), '\"', '') AS said
+                    LIMIT 1) LIMIT 1) LIMIT 1) LIMIT 1)
         WHERE substr(path, 1, instr(path || '/', '/') - 1) NOT GLOB '*[ :\]*'
           AND stem GLOB '*[^/].'
           AND substr(path, length(stem) + 1) GLOB '[A-Za-z]*'
