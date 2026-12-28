@@ -1,7 +1,8 @@
 //! The FTS5 index over facts and seedbed records: what a row holds and the query.
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, Row, params};
 
+use super::refutation::Refutation;
 use super::rows::{
     HOLDS, SEED_COLS, SEED_HOLDS, SEED_KEPT, SEED_PROCESSED, SEED_STANDS, SEED_VISIBLE, SEED_WAITS,
     VISIBLE, query_seeds,
@@ -24,8 +25,9 @@ impl Store {
     /// for the night's judge is left out. A record holds from its writing until its processing,
     /// or while a fact its processing wrote or repeated waits for the judge unless its evidence is
     /// a history item, within its valid interval and before its expiry; a record from a curated
-    /// document processed by `known_at` holds as a passage at any `valid_at`. A forgotten record is
-    /// left out. Private ones only with `include_private`; secrets never.
+    /// document processed by `known_at` holds as a passage at any `valid_at`, unless it gave facts
+    /// and all of them are refuted. A forgotten record is left out. Private ones only with
+    /// `include_private`; secrets never.
     ///
     /// # Errors
     ///
@@ -89,6 +91,9 @@ impl Store {
             .collect()
     }
 
+    /// The query of [`Store::lexical_for`] and [`Store::lexical_of`]. The refuted records among its
+    /// best rows leave ([`Refutation`]) and it reads further down until `k` rows stay or none is
+    /// left.
     fn lexical_where(
         &self,
         q: &str,
@@ -100,17 +105,18 @@ impl Store {
         let Some(expr) = match_expression(q) else {
             return Ok(Vec::new());
         };
-        let k = i64::try_from(k).unwrap_or(i64::MAX);
         let (include_private, entity, view) = over.split(7);
         let sql = format!(
-            "SELECT f.id, s.seq, bm25(fact_fts, {COLUMN_WEIGHTS}) AS rank FROM fact_fts
+            "SELECT f.id, s.seq, bm25(fact_fts, {COLUMN_WEIGHTS}) AS rank, s.processed_at <= ?2
+             FROM fact_fts
              LEFT JOIN facts f ON f.seq = fact_fts.rowid
              LEFT JOIN seedbed s ON s.seq = -fact_fts.rowid
              WHERE fact_fts MATCH ?4
                AND ((f.seq IS NOT NULL AND {HOLDS} AND {VISIBLE} AND (?6 IS NULL OR f.entity = ?6)
                      AND {facts})
                  OR (?6 IS NULL AND {owner} AND s.seq IS NOT NULL AND {SEED_VISIBLE}
-                     AND {SEED_KEPT} AND ({SEED_HOLDS} OR ({SEED_PROCESSED} AND {document})
+                     AND {SEED_KEPT} AND ({SEED_HOLDS}
+                       OR ({SEED_PROCESSED} AND {document})
                        OR ({SEED_STANDS} AND {day} AND {SEED_WAITS}))))
              ORDER BY rank, fact_fts.rowid LIMIT ?5",
             facts = view.facts,
@@ -119,34 +125,77 @@ impl Store {
             day = day_record(),
         );
         let mut st = self.conn.prepare(&sql)?;
-        let rows = st.query_map(
-            params![
+        let mut refutation = None;
+        let mut limit = k;
+        loop {
+            let args = params![
                 valid_at,
                 known_at,
                 include_private,
                 expr,
-                k,
+                i64::try_from(limit).unwrap_or(i64::MAX),
                 entity,
                 view.param
-            ],
-            |r| {
-                #[allow(clippy::cast_possible_truncation)]
-                let score = -r.get::<_, f64>(2)? as f32;
-                Ok((
-                    r.get::<_, Option<String>>(0)?,
-                    r.get::<_, Option<i64>>(1)?,
-                    score,
-                ))
-            },
-        )?;
-        rows.map(|r| match r? {
-            (Some(id), None, score) => Ok((Indexed::Fact(FactId(id)), score)),
-            (None, Some(seq), score) => Ok((Indexed::Seed(seq), score)),
+            ];
+            let hits: Vec<Match> = st
+                .query_map(args, Match::read)?
+                .collect::<rusqlite::Result<_>>()?;
+            if refutation.is_none() && hits.iter().any(|m| m.processed) {
+                refutation = Some(Refutation::new(&self.conn, valid_at, known_at)?);
+            }
+            let all = hits.len() < limit;
+            let mut kept = Vec::new();
+            for m in hits {
+                if kept.len() == k {
+                    break;
+                }
+                let hit = m.hit()?;
+                if m.processed
+                    && let Indexed::Seed(seq) = hit
+                    && let Some(refutation) = &mut refutation
+                    && refutation.refuted(seq)?
+                {
+                    continue;
+                }
+                kept.push((hit, m.score));
+            }
+            if all || kept.len() == k {
+                return Ok(kept);
+            }
+            limit = limit.saturating_mul(2);
+        }
+    }
+}
+
+/// A row of the lexical query.
+struct Match {
+    fact: Option<String>,
+    seed: Option<i64>,
+    score: f32,
+    /// Whether it is a record processed by the request's `known_at`.
+    processed: bool,
+}
+
+impl Match {
+    fn read(r: &Row<'_>) -> rusqlite::Result<Self> {
+        #[allow(clippy::cast_possible_truncation)]
+        let score = -r.get::<_, f64>(2)? as f32;
+        Ok(Self {
+            fact: r.get(0)?,
+            seed: r.get(1)?,
+            score,
+            processed: r.get::<_, Option<bool>>(3)? == Some(true),
+        })
+    }
+
+    fn hit(&self) -> Result<Indexed, StoreError> {
+        match (&self.fact, self.seed) {
+            (Some(id), None) => Ok(Indexed::Fact(FactId(id.clone()))),
+            (None, Some(seq)) => Ok(Indexed::Seed(seq)),
             _ => Err(StoreError::Corrupt(
                 "an index row of both a fact and a record".into(),
             )),
-        })
-        .collect()
+        }
     }
 }
 

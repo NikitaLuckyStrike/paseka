@@ -1167,6 +1167,14 @@ pub(crate) fn cand(entity: &str, fact: &str) -> c7::ProposeRequest {
     }
 }
 
+/// [`cand`] about Ada Example from `source_ref`.
+pub(crate) fn cand_from(source_ref: &str, fact: &str) -> c7::ProposeRequest {
+    c7::ProposeRequest {
+        source_ref: source_ref.into(),
+        ..cand("Ada Example", fact)
+    }
+}
+
 /// [`cand`] setting the address of Ada Example from `from`, as `source` said it.
 pub(crate) fn address(fact: &str, source: c7::SourceKind, from: f64) -> c7::ProposeRequest {
     c7::ProposeRequest {
@@ -1208,20 +1216,87 @@ pub(crate) fn admin_section(source_ref: &str) -> c7::ProposeRequest {
     }
 }
 
-/// Processes the record `r` of `c` through `seedbed_done` at `now` into the one fact
-/// [`ADMIN_FACT`] from the `source_ref` of `c`, and lets it in ([`settle`]).
-pub(crate) fn lift_admin_fact(g: &mut Garden, r: &str, c: &c7::ProposeRequest, now: i64) {
+/// Processes the record `r` through `seedbed_done` at `now` into `candidates`; their outcomes.
+pub(crate) fn process_into(
+    g: &mut Garden,
+    r: &str,
+    candidates: Vec<c7::ProposeRequest>,
+    now: i64,
+) -> Vec<c7::ProposeResponse> {
     let done = c7::SeedbedDoneRequest {
         items: vec![c7::SeedbedDoneItem {
             r#ref: r.into(),
-            candidates: Some(vec![c7::ProposeRequest {
-                source_ref: c.source_ref.clone(),
-                ..cand("Ada", ADMIN_FACT)
-            }]),
+            candidates: Some(candidates),
         }],
     };
-    let items = g.garden_seedbed_done(&done, now).unwrap().items;
-    assert_eq!(items[0].outcomes[0].status, c7::ProposalStatus::Accepted);
+    let answer = g.garden_seedbed_done(&done, now).unwrap();
+    assert!(answer.failed.is_none(), "{:?}", answer.failed);
+    answer.items.into_iter().flat_map(|i| i.outcomes).collect()
+}
+
+/// Writes the record `c` at `now`, processes it into `candidates` ([`process_into`]) and lets them
+/// in ([`settle`]); the record's ref and the ids of the facts.
+pub(crate) fn lifted(
+    g: &mut Garden,
+    c: &c7::ProposeRequest,
+    candidates: Vec<c7::ProposeRequest>,
+    now: i64,
+) -> (String, Vec<String>) {
+    let record = g.garden_propose(c, now).unwrap().proposal_id;
+    let outcomes = process_into(g, &record, candidates, now);
+    settle(&mut g.store_mut(), now);
+    let facts = outcomes.into_iter().map(|o| o.fact_id.unwrap()).collect();
+    (record, facts)
+}
+
+/// The judge's `relation` of the waiting `fact` to its hint `hint` at `now`, which must be applied as
+/// `applied`; the id of the change.
+pub(crate) fn judged(
+    g: &mut Garden,
+    fact: &str,
+    hint: &str,
+    relation: c7::ReconcileRelation,
+    applied: c7::ReconcileApplied,
+    now: i64,
+) -> u64 {
+    taken(g, None, now);
+    let verdicts = vec![verdict(hint, relation, "scripted")];
+    let items = done(g, vec![(fact.into(), verdicts)], now);
+    assert_eq!(items[0].outcomes[0].applied, applied, "{fact} and {hint}");
+    items[0].outcomes[0].change_id.unwrap()
+}
+
+/// The owner's message `msg:11` about Ada Example says `text` at `now`, and the judge finds that it
+/// supersedes the fact `old`; the id of the change.
+pub(crate) fn corrected(g: &mut Garden, old: &str, text: &str, now: i64) -> u64 {
+    let new = accept(g, &cand_from("msg:11", text), now);
+    judged(
+        g,
+        &new,
+        old,
+        c7::ReconcileRelation::Supersedes,
+        c7::ReconcileApplied::Superseded,
+        now,
+    )
+}
+
+/// Whether C7 `search` answers the owner for `q` at `now`, as of `as_of`, with the record `r` as a
+/// passage.
+pub(crate) fn is_passage(g: &mut Garden, r: &str, q: &str, as_of: Option<i64>, now: i64) -> bool {
+    searched(g, None, q, as_of, None, Some(20), now)
+        .iter()
+        .any(|f| f.fact_id.as_deref() == Some(r) && f.passage == Some(true))
+}
+
+/// Processes the record `r` of `c` through `seedbed_done` at `now` into the one fact
+/// [`ADMIN_FACT`] from the `source_ref` of `c`, and lets it in ([`settle`]).
+pub(crate) fn lift_admin_fact(g: &mut Garden, r: &str, c: &c7::ProposeRequest, now: i64) {
+    let fact = c7::ProposeRequest {
+        source_ref: c.source_ref.clone(),
+        ..cand("Ada", ADMIN_FACT)
+    };
+    let outcomes = process_into(g, r, vec![fact], now);
+    assert_eq!(outcomes[0].status, c7::ProposalStatus::Accepted);
     settle(&mut g.store_mut(), now);
 }
 

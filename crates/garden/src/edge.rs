@@ -1897,7 +1897,7 @@ pub(crate) fn proposal_name(id: i64) -> String {
 }
 
 /// Row id of a name made by [`proposal_name`]; 0 (no row) for anything else.
-fn row_id(name: &str) -> i64 {
+pub(crate) fn row_id(name: &str) -> i64 {
     name.strip_prefix('p')
         .and_then(|n| n.parse().ok())
         .unwrap_or(0)

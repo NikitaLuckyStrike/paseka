@@ -622,6 +622,11 @@ pub(super) fn close(
     Ok(())
 }
 
+/// The id of the version that `id` and every copy of it were first made of ([`copy_id`]).
+pub(super) fn stem(id: &FactId) -> &str {
+    id.0.split_once('~').map_or(&id.0, |(stem, _)| stem)
+}
+
 /// A fresh id for a closed copy of `id` written at `at`.
 pub(super) fn copy_id(tx: &Connection, id: &FactId, at: UnixTime) -> Result<FactId, StoreError> {
     let base = format!("{}~{at}", id.0);

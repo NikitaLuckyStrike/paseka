@@ -48,10 +48,11 @@ macro_rules! holds {
 /// duplicate, waits for the night's judge, itself or as the copy an entity merge or its undo
 /// moved (`moved` follows them back, as `edge::PROOFS` does). The edge names a fact `f<id>` after
 /// its proposal row, so the short queue leads to that row by its key and to the duplicates by
-/// their index; `edge_proposal` has none on `seed`. `CROSS JOIN` keeps that order.
+/// their index; `edge_proposal` has none on `seed`. `CROSS JOIN` keeps that order. The recursion is
+/// skipped on an empty queue, since each of its temporary tables brings a page cache of its own.
 macro_rules! seed_waits {
     () => {
-        "(s.processed_at IS NOT NULL AND s.seq IN (
+        "(s.processed_at IS NOT NULL AND EXISTS (SELECT 1 FROM reconcile_queue) AND s.seq IN (
             WITH RECURSIVE moved(id, entity) AS (
                 SELECT f.id, f.entity FROM reconcile_queue q
                 CROSS JOIN facts f ON f.id = q.fact

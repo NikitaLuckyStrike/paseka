@@ -19,37 +19,34 @@ use crate::wire::c7;
 /// night lifted from past conversations rather than what the owner curated.
 pub const HISTORY_REF_PREFIX: &str = "archive:";
 
-/// The `source_ref` prefixes of evidence that is no curated document: the history archive, the
-/// session journal, the seedbed, a message, a chat, an import and an internet page.
-const NOT_DOCUMENT_PREFIXES: [&str; 8] = [
-    HISTORY_REF_PREFIX,
-    "c8:",
-    "seed:",
-    "msg:",
-    "chat:",
-    "import:",
-    "http:",
-    "https:",
-];
-
-/// SQL over the seedbed record alias `s`: true when its candidate comes from a curated document,
-/// a `source_ref` that starts with none of `NOT_DOCUMENT_PREFIXES`.
-pub(super) fn document_record() -> String {
-    NOT_DOCUMENT_PREFIXES.map(evidence_outside).join(" AND ")
+/// SQL over the seedbed record alias `s`: true when its candidate's `source_ref` names a curated
+/// document. What stands before the first `#`, which opens a section, is then the path of a file:
+/// its first segment holds no space, colon or backslash, and its file name has an extension of
+/// ASCII letters and digits that starts with a letter.
+pub(super) fn document_record() -> &'static str {
+    // SQLite is built without JSON functions; serde writes the candidate's field as
+    // `"source_ref":"<ref>"`, which a quote escaped inside another string never forms. The
+    // innermost query drops the escaped quotes, so the next one ends the ref. Each `LIMIT` keeps
+    // SQLite from flattening its query, which copies the nested expressions into every use and
+    // multiplies the memory a statement compiles in.
+    r#"EXISTS (SELECT 1 FROM (
+        SELECT path, rtrim(path, replace(path, '.', '')) AS stem FROM (
+            SELECT substr(ref, 1, instr(ref || '#', '#') - 1) AS path FROM (
+                SELECT substr(said, 1, instr(said, '"') - 1) AS ref FROM (
+                    SELECT replace(substr(s.candidate,
+                        instr(s.candidate, '"source_ref":"') + 14), '\"', '') AS said
+                    LIMIT 1) LIMIT 1) LIMIT 1) LIMIT 1)
+        WHERE substr(path, 1, instr(path || '/', '/') - 1) NOT GLOB '*[ :\]*'
+          AND stem GLOB '*[^/].'
+          AND substr(path, length(stem) + 1) GLOB '[A-Za-z]*'
+          AND substr(path, length(stem) + 1) NOT GLOB '*[^A-Za-z0-9]*')"#
 }
 
 /// SQL over the seedbed record alias `s`: true when its evidence is no item of the history
 /// archive.
 pub(super) fn day_record() -> String {
-    evidence_outside(HISTORY_REF_PREFIX)
-}
-
-/// SQL over the seedbed record alias `s`: true when its candidate's `source_ref` does not start
-/// with `prefix`.
-fn evidence_outside(prefix: &str) -> String {
-    // SQLite is built without JSON functions; serde writes the candidate's field as
-    // `"source_ref":"<ref>`, which a quote escaped inside another string never forms.
-    format!("instr(s.candidate, '\"source_ref\":\"{prefix}') = 0")
+    // The candidate's field as `document_record` finds it.
+    format!("instr(s.candidate, '\"source_ref\":\"{HISTORY_REF_PREFIX}') = 0")
 }
 
 /// What a row of `fact_fts` indexes.
