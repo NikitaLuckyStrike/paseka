@@ -1277,6 +1277,11 @@ fn an_incomplete_total_marks_the_record_an_estimate() {
     );
 }
 
+/// The names of the evening line's numbers no record stands behind.
+fn no_records(response: &Response) -> Value {
+    response.events.as_deref().unwrap()[0].payload["no_records"].clone()
+}
+
 /// The text of the one `notify` event of an evening tool's answer, whose result is empty; at most
 /// 280 characters.
 fn evening_text(response: &Response) -> String {
@@ -1361,6 +1366,28 @@ fn the_evening_writes_nothing_and_an_empty_day_still_has_its_line() {
         evening_text(&store.call("nutrition_evening", json!({"day": "2026-01-10"}))),
         "energy 0 kcal, protein 0 g"
     );
+}
+
+#[test]
+fn the_evening_tells_a_day_without_a_meal_from_a_logged_zero() {
+    let mut store = Store::new("evening-no-records");
+    let empty = store.call("nutrition_evening", json!({}));
+    assert_eq!(evening_text(&empty), "energy 0 kcal, protein 0 g");
+    assert_eq!(no_records(&empty), json!(["energy", "protein"]));
+    store.lang = ContextLang::Ru;
+    let empty = store.call("nutrition_evening", json!({}));
+    assert_eq!(no_records(&empty), json!(["энергия", "белок"]));
+    store.lang = ContextLang::En;
+    // Water: a logged item of nothing. The line is the same, the zero is real.
+    store.ok(
+        "nutrition_log",
+        json!({"words": "a glass of water", "items": [{"description": "water", "values": {
+            "energy_kcal": 0, "protein_g": 0, "fat_g": 0, "carbs_g": 0, "sat_fat_g": 0,
+            "free_sugar_g": 0, "fibre_g": 0}}]}),
+    );
+    let zero = store.call("nutrition_evening", json!({}));
+    assert_eq!(evening_text(&zero), "energy 0 kcal, protein 0 g");
+    assert_eq!(no_records(&zero), json!([]));
 }
 
 #[test]

@@ -121,6 +121,114 @@ fn the_summary_holds_the_first_notify_of_each_evening_run_and_nothing_else() {
     );
 }
 
+/// The payload of the evening summary of `day` in the inbox of `root`.
+fn summary(root: &Path, day: &str) -> Value {
+    let (packet, _) = inbox_event(root, &format!("{EVENT_PREFIX}{day}"));
+    serde_json::from_str(packet.unwrap()["payload"].as_str().unwrap()).unwrap()
+}
+
+/// An evening line whose zero no record stands behind.
+fn unlogged(text: &str, names: &Value) -> Value {
+    json!({"name": "notify", "payload": {"text": text, "no_records": names}})
+}
+
+#[test]
+fn the_short_summary_is_the_default_and_its_payload_is_as_before() {
+    let scratch = Scratch::new();
+    let (host, root) = host(&scratch, &[("diary", true)]);
+    stage(
+        &scratch,
+        "diary",
+        &json!([unlogged("Pages: 0", &json!(["Pages"]))]),
+    );
+    assert_eq!(host.core_value("summary_style"), "brief");
+    let day = run_summary(&host);
+    assert_eq!(
+        summary(&root, &day),
+        json!({"source": "core", "summary": "evening", "day": day, "lang": "en",
+            "blocks": [{"plugin": "diary", "title": "diary", "text": "Pages: 0"}]})
+    );
+}
+
+#[test]
+fn the_assistants_summary_says_when_the_day_began_and_what_was_not_logged() {
+    let scratch = Scratch::new();
+    let (host, root) = host(
+        &scratch,
+        &[("diary", true), ("ledger", true), ("old", true)],
+    );
+    stage(
+        &scratch,
+        "diary",
+        &json!([unlogged("Pages: 0", &json!(["Pages", 7, "x".repeat(80)]))]),
+    );
+    stage(
+        &scratch,
+        "ledger",
+        &json!([unlogged("Spent 0 EUR", &json!([]))]),
+    );
+    stage(&scratch, "old", &json!([notify("Walks: 0")]));
+    let saved = host
+        .set_core_setting("summary_style", "assistant", "en")
+        .unwrap();
+    assert_eq!(saved.value, "assistant");
+    let day = run_summary(&host);
+    let payload = summary(&root, &day);
+    assert_eq!(payload["style"], json!("assistant"));
+    let from = payload["from"].as_str().unwrap();
+    assert!(
+        from.starts_with("20") && from.ends_with('Z') && from.len() == 20,
+        "{from}"
+    );
+    assert_eq!(
+        payload["blocks"],
+        json!([
+            {"plugin": "diary", "title": "diary", "text": "Pages: 0",
+             "no_records": ["Pages", "x".repeat(64)]},
+            // A real zero: every number has a record.
+            {"plugin": "ledger", "title": "ledger", "text": "Spent 0 EUR", "no_records": []},
+            // A plugin that does not tell the two apart.
+            {"plugin": "old", "title": "old", "text": "Walks: 0"},
+        ])
+    );
+}
+
+#[test]
+fn without_a_block_only_the_assistants_summary_goes_out_and_once() {
+    for (style, sent) in [("brief", 0), ("assistant", 1)] {
+        let scratch = Scratch::new();
+        let (host, root) = host(&scratch, &[("plain", false)]);
+        host.set_core_setting("summary_style", style, "en").unwrap();
+        let day = run_summary(&host);
+        run_summary(&host);
+        let id = format!("{EVENT_PREFIX}{day}");
+        assert_eq!(inbox_event(&root, &id).1, sent, "{style}");
+        if sent == 1 {
+            assert_eq!(summary(&root, &day)["blocks"], json!([]));
+        }
+    }
+}
+
+#[test]
+fn the_summarys_style_is_one_of_its_two_values() {
+    let scratch = Scratch::new();
+    let (host, _) = host(&scratch, &[]);
+    assert!(
+        host.set_core_setting("summary_style", "poem", "en")
+            .is_err()
+    );
+    let entry = |lang| {
+        host.core_settings(lang)
+            .into_iter()
+            .find(|s| s.key == "summary_style")
+            .unwrap()
+    };
+    let (en, ru) = (entry("en"), entry("ru"));
+    assert_eq!(en.options, Some(vec!["brief".into(), "assistant".into()]));
+    assert_ne!(en.label, ru.label);
+    assert_ne!(en.option_labels, ru.option_labels);
+}
+
 #[test]
 fn an_evening_notify_is_not_published_alone() {
     let scratch = Scratch::new();

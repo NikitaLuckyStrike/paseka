@@ -1041,6 +1041,30 @@ fn the_evening_writes_nothing_and_a_day_without_goals_still_has_its_line() {
 }
 
 #[test]
+fn the_evening_names_the_goals_no_entry_stands_behind() {
+    let s = Store::with_lang("evening-no-records", ContextLang::En);
+    let unlogged = || {
+        let response = s.call("activity_evening", json!({}));
+        response.events.as_deref().unwrap()[0].payload["no_records"].clone()
+    };
+    s.kind("steps", "steps", "sum");
+    assert_eq!(unlogged(), json!(["Steps"]));
+    for name in ["push-ups", "plank"] {
+        s.kind(name, "count", "sum");
+        s.ok(
+            "activity_goal_set",
+            json!({"kind": name, "period": "day", "min": 10}),
+        );
+    }
+    assert_eq!(unlogged(), json!(["Push-ups, day", "Plank, day"]));
+    s.ok(
+        "activity_log",
+        json!({"words": "5 push-ups", "kind": "push-ups", "amount": 5}),
+    );
+    assert_eq!(unlogged(), json!(["Plank, day"]));
+}
+
+#[test]
 fn a_long_evening_line_is_cut_at_a_word_with_an_ellipsis() {
     let s = Store::with_lang("evening-long", ContextLang::En);
     let mut words = Vec::new();
