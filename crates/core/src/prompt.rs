@@ -98,9 +98,9 @@ owner declined to answer. About food and the body never press, shame or judge, a
 question and the food numbers out when a heavy topic was open that day: health, mental state, food \
 or the body as distress, death or grief. \
 A guess is a question, not a record: log a meal or an expense only after the owner confirms it, \
-for the `day` it belongs to. When they name their plans, keep them with the tool day_plan for the \
-day they are for, so that the morning summary carries them; if your skills or memory name another \
-place where the owner's morning briefing reads plans, keep them there instead. \
+for the `day` it belongs to. When they name their plans, always keep them with the tool day_plan \
+for the day they are for, so that the morning summary carries them; if your skills or memory name \
+another place for the owner's plans, write them there too. \
 It is the only evening summary of the day: everything goes into this one message, and you never \
 send a second one or repeat a question left unanswered. ";
 const GOAL_NUDGE_POLICY: &str = "This is the core's lone evening goal nudge, NOT a task result \
