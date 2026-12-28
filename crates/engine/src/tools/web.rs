@@ -17,7 +17,8 @@ use serde_json::{Map, Value, json};
 
 use super::terminal::{End, Event, spawn_waiter, terminate, wait_for_end};
 use super::{
-    Context, Interrupt, Output, Tool, json_object, json_str, object_schema, py_int, untrusted,
+    Context, Interrupt, Output, Tool, arg_with, integer_arg, json_object, json_str, object_schema,
+    py_int, text_arg, untrusted,
 };
 
 /// Name of the web search tool.
@@ -208,12 +209,11 @@ impl Tool for WebSearch {
             WEB_SEARCH,
             SEARCH_DESCRIPTION,
             json!({
-                "query": {
-                    "type": "string",
-                    "description": "The search query to look up on the web. You may include \
-                        backend-supported operators such as site:example.com, filetype:pdf, \
-                        intitle:word, -term, or \"exact phrase\"."
-                },
+                "query": text_arg(
+                    "The search query to look up on the web. You may include \
+                     backend-supported operators such as site:example.com, filetype:pdf, \
+                     intitle:word, -term, or \"exact phrase\"."
+                ),
                 "limit": {
                     "type": "integer",
                     "description": "Maximum number of results to return. Defaults to 5.",
@@ -253,14 +253,16 @@ impl Tool for WebExtract {
                     "description": "List of URLs to extract content from (max 5 URLs per call)",
                     "maxItems": 5
                 },
-                "char_limit": {
-                    "type": "integer",
-                    "description": "Optional per-page character budget sent back (default \
-                        15000). Pages larger than this are head+tail truncated with the full \
-                        text stored to disk. Raise it when you need more of a long page \
-                        inline.",
-                    "minimum": 2000
-                }
+                "char_limit": arg_with(
+                    integer_arg(
+                        "Optional per-page character budget sent back (default \
+                         15000). Pages larger than this are head+tail truncated with the full \
+                         text stored to disk. Raise it when you need more of a long page \
+                         inline."
+                    ),
+                    "minimum",
+                    2000.into()
+                )
             }),
             "urls",
         )

@@ -22,8 +22,9 @@ use super::safety::read_block_error;
 use super::tracker::{Call, Shared};
 use super::walk::{self, End, Kind, Step, Unreadable};
 use super::{
-    Args, Context, Interrupt, Output, SEARCH_FILES, Tool, file_name, json_array, json_object,
-    json_str, object_schema, py_int, realpath, resolve,
+    Args, Context, Interrupt, Output, SEARCH_FILES, Tool, arg_with, choice_arg, file_name,
+    integer_arg, json_array, json_object, json_str, object_schema, py_int, realpath, resolve,
+    text_arg,
 };
 
 /// Results one call returns when it names no `limit`.
@@ -75,53 +76,59 @@ impl Tool for SearchFiles {
             description: DESCRIPTION.into(),
             input_schema: object_schema(
                 json!({
-                    "pattern": {
-                        "type": "string",
-                        "description": "Regex pattern for content search, or glob pattern \
-                                        (e.g., '*.py') for file search"
-                    },
-                    "target": {
-                        "type": "string",
-                        "enum": ["content", "files"],
-                        "description": "'content' searches inside file contents, 'files' \
-                                        searches for files by name",
-                        "default": "content"
-                    },
-                    "path": {
-                        "type": "string",
-                        "description": "Directory or file to search in (default: current \
-                                        working directory)",
-                        "default": "."
-                    },
-                    "file_glob": {
-                        "type": "string",
-                        "description": "Filter files by pattern in grep mode (e.g., '*.py' to \
-                                        only search Python files)"
-                    },
-                    "limit": {
-                        "type": "integer",
-                        "description": "Maximum number of results to return (default: 50)",
-                        "default": DEFAULT_LIMIT
-                    },
-                    "offset": {
-                        "type": "integer",
-                        "description": "Skip first N results for pagination (default: 0)",
-                        "default": 0
-                    },
-                    "output_mode": {
-                        "type": "string",
-                        "enum": ["content", "files_only", "count"],
-                        "description": "Output format for grep mode: 'content' shows matching \
-                                        lines with line numbers, 'files_only' lists file paths, \
-                                        'count' shows match counts per file",
-                        "default": "content"
-                    },
-                    "context": {
-                        "type": "integer",
-                        "description": "Number of context lines before and after each match \
-                                        (grep mode only)",
-                        "default": 0
-                    }
+                    "pattern": text_arg(
+                        "Regex pattern for content search, or glob pattern \
+                         (e.g., '*.py') for file search"
+                    ),
+                    "target": arg_with(
+                        choice_arg(
+                            &["content", "files"],
+                            "'content' searches inside file contents, 'files' \
+                             searches for files by name"
+                        ),
+                        "default",
+                        "content".into()
+                    ),
+                    "path": arg_with(
+                        text_arg(
+                            "Directory or file to search in (default: current \
+                             working directory)"
+                        ),
+                        "default",
+                        ".".into()
+                    ),
+                    "file_glob": text_arg(
+                        "Filter files by pattern in grep mode (e.g., '*.py' to \
+                         only search Python files)"
+                    ),
+                    "limit": arg_with(
+                        integer_arg("Maximum number of results to return (default: 50)"),
+                        "default",
+                        DEFAULT_LIMIT.into()
+                    ),
+                    "offset": arg_with(
+                        integer_arg("Skip first N results for pagination (default: 0)"),
+                        "default",
+                        0.into()
+                    ),
+                    "output_mode": arg_with(
+                        choice_arg(
+                            &["content", "files_only", "count"],
+                            "Output format for grep mode: 'content' shows matching \
+                             lines with line numbers, 'files_only' lists file paths, \
+                             'count' shows match counts per file"
+                        ),
+                        "default",
+                        "content".into()
+                    ),
+                    "context": arg_with(
+                        integer_arg(
+                            "Number of context lines before and after each match \
+                             (grep mode only)"
+                        ),
+                        "default",
+                        0.into()
+                    )
                 }),
                 &["pattern"],
             ),

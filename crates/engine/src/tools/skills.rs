@@ -16,6 +16,7 @@ use super::glob::Pattern;
 use super::{
     Args, Context, Output, SKILL_VIEW, SKILLS_LIST, Tool, failure, file_name, json_array,
     json_object, json_str, object_schema, os_error_text, py_strip, py_suffix, realpath, repr,
+    text_arg,
 };
 use crate::skills::frontmatter::{self, Mapping, Yaml};
 use crate::skills::{
@@ -94,10 +95,7 @@ impl Tool for SkillsList {
             description: LIST_DESCRIPTION.into(),
             input_schema: object_schema(
                 json!({
-                    "category": {
-                        "type": "string",
-                        "description": "Optional category filter to narrow results"
-                    }
+                    "category": text_arg("Optional category filter to narrow results")
                 }),
                 &[],
             ),
@@ -237,19 +235,17 @@ impl Tool for SkillView {
             description: VIEW_DESCRIPTION.into(),
             input_schema: object_schema(
                 json!({
-                    "name": {
-                        "type": "string",
-                        "description": "The skill name (use skills_list to see available skills). \
-                                        For plugin-provided skills, use the qualified form \
-                                        'plugin:skill' (e.g. 'superpowers:writing-plans')."
-                    },
-                    "file_path": {
-                        "type": "string",
-                        "description": "OPTIONAL: Path to a linked file within the skill (e.g., \
-                                        'references/api.md', 'templates/config.yaml', \
-                                        'scripts/validate.py'). Omit to get the main SKILL.md \
-                                        content."
-                    }
+                    "name": text_arg(
+                        "The skill name (use skills_list to see available skills). \
+                         For plugin-provided skills, use the qualified form \
+                         'plugin:skill' (e.g. 'superpowers:writing-plans')."
+                    ),
+                    "file_path": text_arg(
+                        "OPTIONAL: Path to a linked file within the skill (e.g., \
+                         'references/api.md', 'templates/config.yaml', \
+                         'scripts/validate.py'). Omit to get the main SKILL.md \
+                         content."
+                    )
                 }),
                 &["name"],
             ),

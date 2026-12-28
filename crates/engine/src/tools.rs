@@ -44,7 +44,7 @@ use std::time::{Duration, SystemTime};
 
 use paseka_contracts::generated::c4g;
 use regex_lite::Regex;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 pub use archive::{ArchiveRead, ArchiveSearch};
 pub use batch::{Segment, plan};
@@ -643,6 +643,46 @@ fn object_schema(properties: Value, required: &[&str]) -> Map<String, Value> {
         required.iter().map(|r| Value::from(*r)).collect(),
     );
     schema
+}
+
+/// JSON Schema of an argument of the JSON type `kind`.
+fn typed_arg(kind: &str, description: &str) -> Value {
+    json!({"type": kind, "description": description})
+}
+
+/// The schema of an argument in words.
+fn text_arg(description: &str) -> Value {
+    typed_arg("string", description)
+}
+
+/// The schema of a whole number.
+fn integer_arg(description: &str) -> Value {
+    typed_arg("integer", description)
+}
+
+/// The schema of an argument that is true or false.
+fn flag_arg(description: &str) -> Value {
+    typed_arg("boolean", description)
+}
+
+/// The schema of an argument that is one of `values`.
+fn choice_arg(values: &[&str], description: &str) -> Value {
+    json!({"type": "string", "enum": values, "description": description})
+}
+
+/// The schema of a whole number from 1, to `most` when given.
+fn number_arg(most: Option<i64>, description: &str) -> Value {
+    let mut arg = json!({"type": "integer", "minimum": 1, "description": description});
+    if let Some(most) = most {
+        arg["maximum"] = most.into();
+    }
+    arg
+}
+
+/// The schema `arg` with `keyword` set to `value` after its other keywords.
+fn arg_with(mut arg: Value, keyword: &str, value: Value) -> Value {
+    arg[keyword] = value;
+    arg
 }
 
 /// `path` against `cwd`, with a leading `~` or `~/` taken from `HOME`.

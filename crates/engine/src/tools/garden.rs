@@ -10,8 +10,8 @@ use serde_json::{Map, Value, json};
 
 use super::forget::garden_failure;
 use super::{
-    Args, Context, GARDEN_ANSWER, GARDEN_PROPOSE, GARDEN_REVIEW, GARDEN_SEARCH, Output, json_array,
-    json_object, json_str, object_schema,
+    Args, Context, GARDEN_ANSWER, GARDEN_PROPOSE, GARDEN_REVIEW, GARDEN_SEARCH, Output, choice_arg,
+    flag_arg, json_array, json_object, json_str, number_arg, object_schema, text_arg,
 };
 use crate::garden;
 use crate::policy::Origin;
@@ -41,25 +41,6 @@ const PROPOSE_DESCRIPTION: &str = "Propose a fact for the garden when the owner 
     example the message) and author saying who stated it, owner or assistant. Phone numbers, \
     e-mail and street addresses are ordinary facts: propose them as text. Never put a password, \
     token or card number into a fact: say only that the secret exists and where it is kept.";
-
-/// The schema of an argument in words.
-fn text_arg(description: &str) -> Value {
-    json!({"type": "string", "description": description})
-}
-
-/// The schema of an argument that is one of `values`.
-fn choice_arg(values: &[&str], description: &str) -> Value {
-    json!({"type": "string", "enum": values, "description": description})
-}
-
-/// The schema of a whole number from 1, to `most` when given.
-fn number_arg(most: Option<i64>, description: &str) -> Value {
-    let mut arg = json!({"type": "integer", "minimum": 1, "description": description});
-    if let Some(most) = most {
-        arg["maximum"] = most.into();
-    }
-    arg
-}
 
 /// `garden_search` over the garden of `garden`.
 pub struct GardenSearch {
@@ -509,10 +490,7 @@ impl super::Tool for GardenReview {
                         &["duplicate", "supersedes", "contradiction"],
                         "Only changes of this kind."
                     ),
-                    "open": {
-                        "type": "boolean",
-                        "description": "Only contradictions still open."
-                    },
+                    "open": flag_arg("Only contradictions still open."),
                     "limit": number_arg(Some(MAX_REVIEW), "Most changes or merges to return (default 20)."),
                     "before": number_arg(None, "Only changes or merges older than this number (next_before of the last answer).")
                 }),

@@ -19,9 +19,9 @@ use super::redact::{Flags, Redactor};
 use super::safety::read_block_error;
 use super::tracker::{Call, Region, Shared};
 use super::{
-    Args, Context, Fields, Output, READ_FILE, Tool, basename, expand_home, file_name, json_array,
-    json_ascii, json_object, json_str, normalize, object_schema, py_int, py_suffix, realpath,
-    resolve, thousands,
+    Args, Context, Fields, Output, READ_FILE, Tool, arg_with, basename, expand_home, file_name,
+    integer_arg, json_array, json_ascii, json_object, json_str, normalize, object_schema, py_int,
+    py_suffix, realpath, resolve, text_arg, thousands,
 };
 
 /// Most lines one call returns.
@@ -154,24 +154,29 @@ impl Tool for ReadFile {
             description: DESCRIPTION.into(),
             input_schema: object_schema(
                 json!({
-                    "path": {
-                        "type": "string",
-                        "description": "Path to the file to read (absolute, relative, or ~/path)"
-                    },
-                    "offset": {
-                        "type": "integer",
-                        "description": "Line number to start reading from (1-indexed, default: 1)",
-                        "default": 1,
-                        "minimum": 1
-                    },
-                    "limit": {
-                        "type": "integer",
-                        "description": "Maximum number of lines to read (default: 2000, max: \
-                                        2000). Reads are additionally capped at a \
-                                        ~100K-character budget with a next_offset continuation.",
-                        "default": DEFAULT_LIMIT,
-                        "maximum": MAX_LINES
-                    }
+                    "path": text_arg("Path to the file to read (absolute, relative, or ~/path)"),
+                    "offset": arg_with(
+                        arg_with(
+                            integer_arg("Line number to start reading from (1-indexed, default: 1)"),
+                            "default",
+                            1.into()
+                        ),
+                        "minimum",
+                        1.into()
+                    ),
+                    "limit": arg_with(
+                        arg_with(
+                            integer_arg(
+                                "Maximum number of lines to read (default: 2000, max: \
+                                 2000). Reads are additionally capped at a \
+                                 ~100K-character budget with a next_offset continuation."
+                            ),
+                            "default",
+                            DEFAULT_LIMIT.into()
+                        ),
+                        "maximum",
+                        MAX_LINES.into()
+                    )
                 }),
                 &["path"],
             ),
