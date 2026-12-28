@@ -198,6 +198,6 @@ pub fn model_text(row: &EventRow) -> Result<String, Error> {
 /// Whether `payload`, a hive's `task_result`, is the result of a card of class `turn`: the answer
 /// of an owner turn that went to the background (ADR-0140 section 5).
 fn of_detached_turn(payload: &str) -> bool {
-    serde_json::from_str::<Map<String, Value>>(payload)
+    serde_json::from_slice::<Map<String, Value>>(payload.as_bytes())
         .is_ok_and(|card| card.get("card_class").is_some_and(|class| class == "turn"))
 }

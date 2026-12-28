@@ -877,7 +877,7 @@ pub(crate) fn event_data(text: &str) -> Option<Map<String, Value>> {
         .rev()
         .map(py_strip)
         .find(|line| line.starts_with('{'))
-        .and_then(|line| serde_json::from_str(line).ok())
+        .and_then(|line| serde_json::from_slice(line.as_bytes()).ok())
 }
 
 /// The pointer a stub of message `n` ends with.

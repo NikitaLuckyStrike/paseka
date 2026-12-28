@@ -77,7 +77,8 @@ fn telling(input: &str) -> Telling {
         .flatten()
         .filter(|event| event.get("kind").is_some_and(|kind| kind == "task_result"))
         .and_then(|event| {
-            serde_json::from_str::<Map<String, Value>>(event.get("source_text")?.as_str()?).ok()
+            let source = event.get("source_text")?.as_str()?;
+            serde_json::from_slice::<Map<String, Value>>(source.as_bytes()).ok()
         })
         .filter(|card| card.get("card_class").is_some_and(|class| class == "turn"));
     let Some(card) = card else {
