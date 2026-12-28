@@ -106,9 +106,15 @@ segment: at most 8 worker threads, a 420 s deadline, results in call order. Thes
 - Hidden entries below the searched path and symlinks are skipped as ripgrep does by default;
   `.gitignore` files are not read.
 - A pattern with `\n` is not switched to multiline mode, so it matches no line.
-- A search stops after 32 MiB of file content or 20,000 directory entries instead of the 60 s
-  timeout of the reference. The result then carries `"truncated": true` and
-  `"limit_reason": "scan_limit"` where the reference sets `"search_timeout"`.
+- A search stops after 32 MiB of file content, 200,000 directory entries or 20 s instead of the
+  60 s timeout of the reference, and before a directory with which it would hold more than 20,000
+  entries in memory, those of the directories above it included. Until 2026-12-28 20,000 was the
+  limit of all entries read, and a search of 50,000 notes in 84 directories ended with no match.
+  The result of a stopped search carries `"truncated": true` and `"limit_reason": "scan_limit"`
+  where the reference sets `"search_timeout"`, and a note `_incomplete`: that not everything was
+  searched, the path in name order it did not get past, the limit, and how to search the rest. The
+  hint to go on at a higher `offset` is left out unless the page is full, since no offset passes the
+  limit.
 - A line over 32 KiB is matched in pieces of that size that share 4 KiB, with a look at the
   interrupt before each, since the time of a match grows with the line and the pattern. Anchors and
   word boundaries hold for the whole line. A pattern whose match may be longer than 4 KiB (`.*`,
