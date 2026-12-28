@@ -256,21 +256,21 @@ impl Policy for StateDbGuard {
     }
 }
 
-/// One shell word with the facts the guard needs about it.
+/// One shell word with the facts the guards need about it.
 #[derive(Debug, Default)]
-struct Word {
-    text: String,
+pub(super) struct Word {
+    pub(super) text: String,
     /// Holds a `$` or backtick outside single quotes.
-    expands: bool,
+    pub(super) expands: bool,
     /// Holds an unquoted `*`, `?`, `[` or `{` (bash expands braces even when run as sh).
     glob: bool,
     /// Target of a redirection.
-    redirect: bool,
+    pub(super) redirect: bool,
 }
 
 /// Simple commands of `command`, split at operators, newlines, subshells and command
 /// substitutions; `None` on an unterminated quote.
-fn lex(command: &str) -> Option<Vec<Vec<Word>>> {
+pub(super) fn lex(command: &str) -> Option<Vec<Vec<Word>>> {
     let mut segments = Vec::new();
     let mut segment: Vec<Word> = Vec::new();
     let mut word: Option<Word> = None;
