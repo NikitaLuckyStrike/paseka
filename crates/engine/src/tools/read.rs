@@ -255,7 +255,9 @@ impl Tool for ReadFile {
                 offset,
                 limit,
             });
-            if let Some(mtime) = modified(&region.0) {
+            // A failed read is no reason to answer the next one "unchanged": the converter of PDF
+            // files may be there by then.
+            if !is_error && let Some(mtime) = modified(&region.0) {
                 tracker.record(region, mtime);
             }
             count

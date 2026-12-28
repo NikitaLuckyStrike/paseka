@@ -474,6 +474,22 @@ mod tests {
     }
 
     #[test]
+    fn a_pdf_refused_without_the_converter_is_read_once_it_is_installed() {
+        let dir = Dir::new("installed", FIVE_PAGES);
+        let tool = dir.tool("later");
+        let ctx = Context {
+            cwd: &dir.0,
+            interrupt: &Interrupt::new(),
+        };
+        let input = json!({"path": "a.pdf"});
+        assert!(tool.run(input.as_object().unwrap(), ctx).is_error);
+        fs::rename(dir.0.join("bin"), dir.0.join("later")).unwrap();
+        let out = tool.run(input.as_object().unwrap(), ctx);
+        assert!(!out.is_error, "{out:?}");
+        assert!(out.content.contains("Invoice 42"), "{out:?}");
+    }
+
+    #[test]
     fn a_document_nothing_converts_names_the_way_to_read_it() {
         let dir = Dir::new("office", FIVE_PAGES);
         fs::write(dir.0.join("book.epub"), "PK\x03\x04\0").unwrap();
