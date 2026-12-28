@@ -38,10 +38,28 @@ const PROPOSE_DESCRIPTION: &str = "Propose a fact for the garden when the owner 
     unprocessed record; the garden's night review checks it against what the garden holds and \
     decides. One self-contained fact per call, about one entity, naming who or what it is \
     about and its date when there is one, with source_ref saying where it comes from (for \
-    example the message) and author saying who stated it: owner for what the owner said \
-    themself, assistant for your own conclusion or guess. Phone numbers, e-mail and street \
-    addresses are ordinary facts: propose them as text. Never put a password, token or card \
-    number into a fact: say only that the secret exists and where it is kept.";
+    example the message) and author saying who stated it, owner or assistant. Phone numbers, \
+    e-mail and street addresses are ordinary facts: propose them as text. Never put a password, \
+    token or card number into a fact: say only that the secret exists and where it is kept.";
+
+/// The schema of an argument in words.
+fn text_arg(description: &str) -> Value {
+    json!({"type": "string", "description": description})
+}
+
+/// The schema of an argument that is one of `values`.
+fn choice_arg(values: &[&str], description: &str) -> Value {
+    json!({"type": "string", "enum": values, "description": description})
+}
+
+/// The schema of a whole number from 1, to `most` when given.
+fn number_arg(most: Option<i64>, description: &str) -> Value {
+    let mut arg = json!({"type": "integer", "minimum": 1, "description": description});
+    if let Some(most) = most {
+        arg["maximum"] = most.into();
+    }
+    arg
+}
 
 /// `garden_search` over the garden of `garden`.
 pub struct GardenSearch {
@@ -96,20 +114,9 @@ impl super::Tool for GardenSearch {
             description: SEARCH_DESCRIPTION.into(),
             input_schema: object_schema(
                 json!({
-                    "q": {
-                        "type": "string",
-                        "description": "What to look for, in words."
-                    },
-                    "k": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "maximum": MAX_K,
-                        "description": "Most facts to return (default: the garden's, 5)."
-                    },
-                    "as_of": {
-                        "type": "string",
-                        "description": "Answer as the garden stood at this UTC time, RFC 3339 or YYYY-MM-DD (its end)."
-                    }
+                    "q": text_arg("What to look for, in words."),
+                    "k": number_arg(Some(MAX_K), "Most facts to return (default: the garden's, 5)."),
+                    "as_of": text_arg("Answer as the garden stood at this UTC time, RFC 3339 or YYYY-MM-DD (its end).")
                 }),
                 &["q"],
             ),
@@ -216,23 +223,13 @@ impl super::Tool for GardenPropose {
             description: PROPOSE_DESCRIPTION.into(),
             input_schema: object_schema(
                 json!({
-                    "fact": {
-                        "type": "string",
-                        "description": "The fact, one self-contained statement."
-                    },
-                    "entity": {
-                        "type": "string",
-                        "description": "The person, place, event, item, preference or visit the fact is about, by name."
-                    },
-                    "source_ref": {
-                        "type": "string",
-                        "description": "Where the fact comes from: the owner's message, a document, a URL."
-                    },
-                    "author": {
-                        "type": "string",
-                        "enum": ["owner", "assistant"],
-                        "description": "Who stated the fact: owner only when the owner said it themself, assistant for your own conclusion or guess (default: assistant)."
-                    }
+                    "fact": text_arg("The fact, one self-contained statement."),
+                    "entity": text_arg("The person, place, event, item, preference or visit the fact is about, by name."),
+                    "source_ref": text_arg("Where the fact comes from: the owner's message, a document, a URL."),
+                    "author": choice_arg(
+                        &["owner", "assistant"],
+                        "Who stated the fact: owner only when the owner said it themself, assistant for your own conclusion or guess (default: assistant)."
+                    )
                 }),
                 &["fact", "entity", "source_ref"],
             ),
@@ -503,35 +500,21 @@ impl super::Tool for GardenReview {
             description: REVIEW_DESCRIPTION.into(),
             input_schema: object_schema(
                 json!({
-                    "list": {
-                        "type": "string",
-                        "enum": ["changes", "merges", "questions", "people"],
-                        "description": "What to list: the reviewer's changes to facts (default), the entity merges, the next question about a fact, or the next one of who a person is."
-                    },
-                    "entity": {
-                        "type": "string",
-                        "description": "Only changes about this entity, by its id (the entity of a garden fact)."
-                    },
-                    "relation": {
-                        "type": "string",
-                        "enum": ["duplicate", "supersedes", "contradiction"],
-                        "description": "Only changes of this kind."
-                    },
+                    "list": choice_arg(
+                        &["changes", "merges", "questions", "people"],
+                        "What to list: the reviewer's changes to facts (default), the entity merges, the next question about a fact, or the next one of who a person is."
+                    ),
+                    "entity": text_arg("Only changes about this entity, by its id (the entity of a garden fact)."),
+                    "relation": choice_arg(
+                        &["duplicate", "supersedes", "contradiction"],
+                        "Only changes of this kind."
+                    ),
                     "open": {
                         "type": "boolean",
                         "description": "Only contradictions still open."
                     },
-                    "limit": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "maximum": MAX_REVIEW,
-                        "description": "Most changes or merges to return (default 20)."
-                    },
-                    "before": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "description": "Only changes or merges older than this number (next_before of the last answer)."
-                    }
+                    "limit": number_arg(Some(MAX_REVIEW), "Most changes or merges to return (default 20)."),
+                    "before": number_arg(None, "Only changes or merges older than this number (next_before of the last answer).")
                 }),
                 &[],
             ),
@@ -807,11 +790,7 @@ impl super::Tool for GardenAnswer {
             description: ANSWER_DESCRIPTION.into(),
             input_schema: object_schema(
                 json!({
-                    "question": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "description": "The number of a question of list questions."
-                    },
+                    "question": number_arg(None, "The number of a question of list questions."),
                     "people": {
                         "type": "array",
                         "items": {"type": "string"},
@@ -819,28 +798,14 @@ impl super::Tool for GardenAnswer {
                         "maxItems": 2,
                         "description": "The ids of everyone in the question of list people."
                     },
-                    "undo": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "description": "The number garden_answer gave as answer."
-                    },
-                    "answer": {
-                        "type": "string",
-                        "enum": ["first", "second", "both", "move", "same", "different", "person", "name", "unknown"],
-                        "description": "What the owner said: first to move with question, the others with people."
-                    },
-                    "person": {
-                        "type": "string",
-                        "description": "With move: the name of the person the fact is about. With person: the name of the existing person."
-                    },
-                    "person_ref": {
-                        "type": "string",
-                        "description": "With person, instead of person: their id as the garden gave it."
-                    },
-                    "name": {
-                        "type": "string",
-                        "description": "With name: what the unnamed person is called."
-                    }
+                    "undo": number_arg(None, "The number garden_answer gave as answer."),
+                    "answer": choice_arg(
+                        &["first", "second", "both", "move", "same", "different", "person", "name", "unknown"],
+                        "What the owner said: first to move with question, the others with people."
+                    ),
+                    "person": text_arg("With move: the name of the person the fact is about. With person: the name of the existing person."),
+                    "person_ref": text_arg("With person, instead of person: their id as the garden gave it."),
+                    "name": text_arg("With name: what the unnamed person is called.")
                 }),
                 &[],
             ),
