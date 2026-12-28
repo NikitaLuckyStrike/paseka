@@ -6,6 +6,18 @@ enum value or operation; a field becoming required; a type or validation keyword
 `else`, `dependentRequired` or `dependentSchemas` added or changed) needs a major bump (minor while `0.x`), an entry
 here and an ADR with `Affects: contract:<id>`. `cargo xtask contracts --base <rev>` enforces it.
 
+## C12 1.5.0
+- A plugin's evening line names what was not logged (additive, ADR-0203). `NotifyPayload` gains the optional
+  `no_records`: the names of the numbers of `text` that no record stands behind, empty when every number has one,
+  absent when the plugin does not tell the two apart. The host puts it into the plugin's block of the evening
+  summary the assistant writes itself, and ignores it in any other `notify`. A plugin that sends it declares
+  `contract = "1.5.0"`. Fixtures `NotifyPayload.no_records`, `NotifyPayload.every_number_logged` and
+  `NotifyPayload.no_records_text`.
+
+## C1 1.12.1
+- Description of `Kind` `evening_summary`: the payload of the summary the assistant writes itself, chosen by the
+  core setting `summary_style` (ADR-0203). Description only: the kinds and the packet do not change.
+
 ## C6 0.27.0
 - `SessionStatus` gains the optional `background_events` (additive, ADR-0140 section 12): the inbox events of the
   session whose turn went to the background and whose result is not told yet, each a new `BackgroundEvent` with its

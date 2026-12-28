@@ -34,7 +34,9 @@ and the other plugins run. Fixed, it comes back on or off as it was.
   had.
 - **The evening summary.** One evening summary carries a block from each plugin that is on and has
   one. It is off until you set its time in Settings → General (`summary_time`, `HH:MM` in
-  `engine.timezone`), so turning a plugin on sends nothing unasked.
+  `engine.timezone`), so turning a plugin on sends nothing unasked. Below the time you choose who
+  writes it (`summary_style`): "Short", each plugin's line in order, or "By the assistant", a
+  message about your day ([dashboard.md](dashboard.md#the-evening-summary)).
 - **Notices.** A plugin may tell the bot of something new, such as an invoice that came in. The
   bot gets it as data, never as an instruction, and decides whether you need to hear of it now;
   at most 6 of a plugin reach it in an hour.

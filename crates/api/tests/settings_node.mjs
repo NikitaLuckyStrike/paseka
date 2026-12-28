@@ -9,7 +9,8 @@ const TODAY = '2030-01-15';
 const PLUGINS = [plugin('alpha'), plugin('watch', { class: 'connector', tabs: ['settings'] })];
 const setting = function (key, value, more) { return Object.assign({ key, type: 'text', value, default: value, label: 'Label of ' + key, dated: false }, more); };
 const CORE = [
-  setting('quiet_start', '23:00'), setting('quiet_end', '08:00'), setting('summary_time', '21:00'), setting('morning_summary_time', '09:00'),
+  setting('quiet_start', '23:00'), setting('quiet_end', '08:00'), setting('summary_time', '21:00'),
+  setting('summary_style', 'brief', { type: 'enum', options: ['brief', 'assistant'], option_labels: ['Short', 'Assistant'] }), setting('morning_summary_time', '09:00'),
   setting('goal_nudges', 'true'), setting('goal_nudges_intensity', 'normal', { options: ['normal', 'often'] }),
   setting('goal_nudges_exclude', '', { options: ['alpha'] }), setting('goal_nudges_lone_message', 'false'),
   setting('goal_nudges_max_per_day', '3'), setting('aim_reminders', 'true'), setting('aim_reminders_due_days', '3,1'),
@@ -78,6 +79,7 @@ const tests = {
         p.by(id).value = '';
         await p.press('Save', p.by(id).parentNode);
       }
+      await p.set('summary_style-assistant', true);
       await p.set('goal_nudges', false);
       await p.set('goal_nudges_intensity-often', true);
       await p.set('gn-ex-alpha', true);
@@ -88,6 +90,7 @@ const tests = {
       await p.save('Label of another', '6');
     }), [
       core('quiet_start', '22:00'), core('quiet_end', '07:00'), core('summary_time', ''), core('morning_summary_time', ''),
+      core('summary_style', 'assistant'),
       core('goal_nudges', 'false'), core('goal_nudges_intensity', 'often'), core('goal_nudges_exclude', 'alpha'),
       core('goal_nudges_lone_message', 'true'), core('goal_nudges_max_per_day', '4'), core('aim_reminders', 'false'),
       core('aim_reminders_due_days', '2'), core('another', '6'),

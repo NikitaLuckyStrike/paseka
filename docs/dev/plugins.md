@@ -10,7 +10,7 @@ the agent and its own page in the dashboard. Installing and turning plugins on i
 and the wire), ADR-0151 (jobs, the network broker, secrets), ADR-0159 (connector checks),
 ADR-0160 and ADR-0167 (data types), ADR-0177 (contract 1.0, own plugins), ADR-0187 (days).
 
-The host speaks C12 1.4.0. It takes a package whose `contract` is 1.0.x to 1.4.x; a later
+The host speaks C12 1.5.0. It takes a package whose `contract` is 1.0.x to 1.5.x; a later
 minor or another major is refused with one line naming both versions.
 
 ## 1. The package
@@ -52,7 +52,7 @@ connector.
 ```toml
 name = "side_gigs"              # the directory's name; the namespace of its tools and settings
 version = "0.1.0"               # semver of the package
-contract = "1.4.0"              # the C12 version it speaks
+contract = "1.5.0"              # the C12 version it speaks
 class = "product"               # product, developer or connector
 default_enabled = false         # always false: the owner turns it on
 title_en = "Side gigs"
@@ -216,7 +216,10 @@ These are read by the host and the dashboard from the tools' answers; C12 types 
   them.
 - **The evening block**: at the core's `summary_time` the host calls the evening schedule's tool
   with `{"day": <the logical day>}` and face `host`; the run's first notify is the plugin's block
-  of the one evening summary, and a run without one gives no block.
+  of the one evening summary, and a run without one gives no block. Beside `text` and `ref` that notify
+  has `no_records` (`contract = "1.5.0"` or later, ADR-0203): the names of the numbers in `text` that no
+  record stands behind, `[]` when every one has a record. Send it always: without it the assistant cannot
+  tell a zero from a day nobody logged, and then says neither.
 - **`[goals]`**: the tool gets `{"day": ...}` after each successful write, each delivered event,
   on enable, at a day's close and on a settings change, and answers a C12 `GoalState`: `items` of
   `{id, label, period, unit, value, min, max, state, remaining, due, pace}`. The core decides when

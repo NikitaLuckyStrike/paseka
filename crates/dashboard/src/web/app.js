@@ -1866,6 +1866,7 @@
     const time = block(t('set_core'), '.blk-time');
     const quiet = h('dd.quiet-window', null, h('span.muted', { text: t('loading') }));
     const evening = h('dd.summary-time');
+    const style = h('dd.summary-style');
     const morning = h('dd.summary-time');
     const summary = h('div.core-settings');
     V.append(time, [
@@ -1874,6 +1875,7 @@
         h('dt', { text: t('set_day_start') }), h('dd', null, s.day_start || t('set_unset_day'), h('span.small.muted', { text: ' ' + t('set_day_start_note') })),
         h('dt', { text: t('set_quiet') }), quiet,
         h('dt', { text: t('set_summary_time') }), evening,
+        h('dt', { id: 'summary-style-l', text: t('set_summary_style') }), style,
         h('dt', { text: t('set_morning_time') }), morning),
       h('p.small.muted', { text: t('set_readonly') }),
       summary,
@@ -1888,6 +1890,7 @@
       V.clear(quiet);
       quietWindow(quiet, byKey);
       summaryTime(evening, byKey.summary_time, 'set_summary_time', 'set_summary_note');
+      summaryStyle(style, byKey.summary_style);
       summaryTime(morning, byKey.morning_summary_time, 'set_morning_time', 'set_morning_note');
       // A core setting no block draws yet still has its generic form.
       const rest = list.filter(function (e) { return OWN_KEYS.indexOf(e.key) < 0; });
@@ -1922,7 +1925,7 @@
     'goal_nudges_lone_message', 'goal_nudges_max_per_day', 'goal_nudges_min_gap_hours',
     'aim_reminders', 'aim_reminders_step_days', 'aim_reminders_step_every_days',
     'aim_reminders_due_days', 'aim_reminders_silence_days', 'aim_reminders_still_needed_days'];
-  const OWN_KEYS = ['summary_time', 'morning_summary_time', 'quiet_start', 'quiet_end'].concat(GOAL_KEYS);
+  const OWN_KEYS = ['summary_time', 'summary_style', 'morning_summary_time', 'quiet_start', 'quiet_end'].concat(GOAL_KEYS);
 
   // One core setting saved by the host, which checks and refuses it; the note says how it went.
   function coreSave(key, value, note) {
@@ -1979,6 +1982,20 @@
         h('button.btn.btn-small', { type: 'button', text: t('settings_save'), onclick: function () { coreSave(entry.key, input.value, note).catch(function () { /* the note says why */ }); } }),
         h('span.small.muted', { text: t('set_summary_off'), title: t(about) }), note),
     ]);
+  }
+
+  // Who writes the evening summary (ADR-0203): one radio per value, saved at once.
+  function summaryStyle(dd, entry) {
+    if (!entry) { dd.appendChild(h('span.muted', { text: '—' })); return; }
+    const labels = Array.isArray(entry.option_labels) ? entry.option_labels : [];
+    const note = h('span.form-status', { role: 'status' });
+    const items = (entry.options || []).map(function (o, i) {
+      const input = h('input', { type: 'radio', name: entry.key, id: entry.key + '-' + o, value: o, checked: entry.value === o });
+      input.addEventListener('change', function () { if (input.checked) coreSave(entry.key, o, note).catch(function () { /* the note says why */ }); });
+      return h('label.choice-item', { for: input.id }, input, h('span.choice-text', { text: labels[i] || o }));
+    });
+    V.append(dd, [h('div', { role: 'group', 'aria-labelledby': 'summary-style-l' }, items),
+      h('span.small.muted', { text: t('set_summary_style_note') }), note]);
   }
 
   // A labelled row of the block: the name on the left, the group of choices on the right.
@@ -2123,6 +2140,7 @@
       { section: t('set_core'), title: t('set_timezone'), words: s.timezone || t('set_unset_tz'), href: '#/settings' },
       { section: t('set_core'), title: t('set_day_start'), words: (s.day_start || '') + ' ' + t('set_day_start_note'), href: '#/settings' },
       { section: t('set_core'), title: t('set_summary_time'), words: t('set_summary_words') + ' ' + t('set_summary_note'), href: '#/settings' },
+      { section: t('set_core'), title: t('set_summary_style'), words: t('set_summary_style_words') + ' ' + t('set_summary_style_note'), href: '#/settings' },
       { section: t('set_core'), title: t('set_morning_time'), words: t('set_morning_words') + ' ' + t('set_morning_note'), href: '#/settings' },
       { section: t('set_core'), title: t('set_quiet'), words: t('set_quiet_words') + ' ' + t('set_quiet_note'), href: '#/settings' },
       { section: goals, title: t('goals_on'), words: t('goals_words') + ' goal_nudges', href: '#/settings' },

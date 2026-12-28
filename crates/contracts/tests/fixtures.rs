@@ -801,6 +801,8 @@ fn c12_fixtures_match_the_types() {
     roundtrip::<c::Meal>("c12/valid/Meal.basic.json");
     roundtrip::<c::Meal>("c12/valid/Meal.deleted.json");
     roundtrip::<c::MealPayload>("c12/valid/MealPayload.one.json");
+    roundtrip::<c::NotifyPayload>("c12/valid/NotifyPayload.every_number_logged.json");
+    roundtrip::<c::NotifyPayload>("c12/valid/NotifyPayload.no_records.json");
     roundtrip::<c::NotifyPayload>("c12/valid/NotifyPayload.ref.json");
     roundtrip::<c::NotifyPayload>("c12/valid/NotifyPayload.text.json");
     roundtrip::<c::OptionLabels>("c12/valid/OptionLabels.ru.json");

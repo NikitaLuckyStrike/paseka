@@ -24,6 +24,7 @@ use super::host::SETTINGS_TOOL;
 use super::host::aim_agent::{AIM_CLOSE, AIM_STEP, AIM_UPDATE, aim_tools};
 use super::host::goals::GOAL_NUDGES_TOOL;
 use super::host::now;
+use super::host::plan::{DAY_PLAN, plan_tool};
 use super::manifest::text_in;
 use super::skill_manage::{self, SKILL_MANAGE};
 
@@ -576,6 +577,7 @@ impl Server {
             tools.push(goal_nudges_tool(lang));
         }
         tools.extend(aim_tools());
+        tools.push(plan_tool());
         if self.host.settings().skills_dir.is_some() {
             tools.push(skill_manage::tool());
         }
@@ -616,6 +618,7 @@ impl Server {
                 Some(self.host.agent_goal_nudges(&arguments, lang))
             }
             AIM_CLOSE | AIM_UPDATE | AIM_STEP => Some(self.host.agent_aim(name, &arguments)),
+            DAY_PLAN => Some(self.host.agent_plan(&arguments, now())),
             _ => None,
         };
         if let Some(outcome) = host_tool {
