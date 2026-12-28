@@ -46,7 +46,7 @@ READY_RESTARTS = 21
 READY_TIMEOUT = 5.0
 PUBLISH_TIMEOUT = 30.0
 INBOX_TIMEOUT = 5.0
-SOURCE_REF = "synthetic budget material"
+SOURCE_REF = "notes/budget.md"
 
 # Transliterations of the full names are pairwise at least three edits apart, so a one-letter
 # typo of the Latin spelling names exactly one person.

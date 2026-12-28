@@ -460,8 +460,9 @@ The night lifts facts from a section of a curated document and drops the identif
 URL, a path, a phone, a sum, opening hours), so once the record was processed its exact text
 answered no request. A processed record now stays in the lexical query as a passage when it is
 not forgotten, not secret (a private one only with `private`, as section 3) and its candidate's
-`source_ref` names a curated document (the amendment of 2026-12-28). A conversation, the agent's session, the history archive, an import and an internet
-page are no curated document: their facts carry them, and an internet answer keeps its expiry.
+`source_ref` names a curated document (the amendment of 2026-12-28). A conversation, the agent's
+session, the history archive, an import and an internet page are no curated document: their facts
+carry them, and an internet answer keeps its expiry.
 
 A passage answers a request whose time is at or after its `processed_at`, at any valid time and
 whatever its `expires_at`; before the processing, and while the judge has not settled its facts,
@@ -486,18 +487,22 @@ an extension and a file name with a space outside any directory are none. The ru
 `store::seedbed::document_record` alone.
 
 A passage is left out when its processing gave facts and all of them are refuted as known at the
-request's time (`store::rows::SEED_UNREFUTED`). The facts of a record are those of its `accepted` and
-`duplicate` proposals, one the owner settled later included.
+request's time. The facts of a record are those of its proposals settled by then as `accepted` or
+`duplicate`: one the owner settles later counts from the decision on.
 
 - A fact is refuted when it was closed with no version that carries it on, or when a correction cut
   it: what is left of it ends before the end it was recorded with.
 - Its copies carry it on: those of a merge or a split of entities and of their undo, and of the undo
-  of a verdict. So does the fact that says the same text again (equal up to the case of ASCII letters
-  and the punctuation at the end), and the one the judge merged it into as a duplicate, while that one
-  is not refuted itself.
+  of a verdict. So does the fact that says the same text again, as the edge compares texts
+  (`edge::normalise`), and the one the judge merged it into as a duplicate, while that one is not
+  refuted itself.
 - A fact that expired by its TTL or reached the `valid_to` it was recorded with is not refuted.
 - A record whose processing gave no fact stays a passage.
 
-The query reads this from `edge_proposal`, `facts` and `reconcile_judgement`; nothing is stored on the
-record, so the rule covers every record of an upgraded store, and an undone correction brings the
+`store::refutation::Refutation` alone decides this, for the processed records among the best rows of
+the lexical query, by lookups of `edge_proposal`, `facts` and `reconcile_judgement` by key. The query
+reads further down while refuted ones leave, so they take no place among the `k` hits. The rule stays
+out of the search statement: SQLite compiles that one on every search, and each temporary table of a
+recursion in it brings a page cache of its own to the daemon's bounded memory. Nothing is stored on
+the record, so the rule covers every record of an upgraded store, and an undone correction brings the
 passage back.

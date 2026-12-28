@@ -370,7 +370,7 @@ def dot(a: list[float], b: list[float]) -> float:
 # ----------------------------------------------------------------------------- C7 load
 
 
-def propose(sock: str, entity: str, text: str, source_ref: str = "synthetic e2e material") -> dict:
+def propose(sock: str, entity: str, text: str, source_ref: str = "notes/e2e.md") -> dict:
     return call(sock, "propose", {"fact": text, "entity": entity, "kind": "person",
                                   "source_kind": "owner", "source_ref": source_ref})[0]
 

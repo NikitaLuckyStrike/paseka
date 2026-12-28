@@ -173,9 +173,11 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   `ttl_kind`. After its processing a record whose `source_ref` names a curated document
   (`store::seedbed::document_record`, the one place of that rule) stays in `Store::lexical` as a
   passage at any valid time, unless it gave facts and all of them are refuted
-  (`store::rows::SEED_UNREFUTED`, computed by the query and stored nowhere). A record never gets
-  a vector. While a record waits, and once it is processed when it is from a document, its index row follows its resolved entity's name, aliases and merge, as the
-  facts' rows do; any other processed record keeps its names.
+  (`store::refutation::Refutation`, the one place of that rule: asked for the processed records among
+  the hits, kept out of the search statement for its memory, stored nowhere). A record never gets
+  a vector. While a record waits, and once it is processed when it is from a document, its index row
+  follows its resolved entity's name, aliases and merge, as the facts' rows do; any other processed
+  record keeps its names.
 - With `[garden.owner]` set, `serve::open` keeps the owner's entity (`Store::keep_owner`): id
   `store::OWNER`, kind person, the configured name and every alias it was ever given, written
   by `Store::upsert_entity_unresolved`. `Edge::name` checks it first: a candidate naming the
