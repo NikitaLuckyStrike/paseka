@@ -35,7 +35,7 @@ const MAX_NO_RECORDS: (usize, usize) = (16, 64);
 /// The `core_state` key of the last logical day the summary was handled for.
 const LAST_SUMMARY: &str = "last_summary_day";
 /// A summary later than this many seconds after its time (the host was down) is skipped.
-const LATE: i64 = 3 * 3_600;
+pub(super) const LATE: i64 = 3 * 3_600;
 /// Seconds before a failed publish is tried again.
 const RETRY: i64 = 60;
 /// The most bytes of the event's payload: C1's 65536 with room to spare.

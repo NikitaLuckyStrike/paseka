@@ -23,7 +23,7 @@ use paseka_contracts::plugin_client::{AimOfferItem, AimWhy, GoalOfferEntry, Goal
 use serde_json::json;
 
 use super::core_settings::{LONE_MESSAGE, MORNING_TIME};
-use super::evening::MAX_PAYLOAD;
+use super::evening::{LATE, MAX_PAYLOAD};
 use super::goals::{LAST_CALL_MINUTES, LAST_TURN, MAX_ITEMS, Moment, Nudging, gaps};
 use super::{Host, lock};
 use crate::plugins::registry::OfferLedger;
@@ -346,14 +346,25 @@ impl Host {
                 return Some(now + RETRY);
             }
         };
-        // What the owner planned for the day goes whatever the goals' filters say: they named it
-        // for this message, and it is no nudge.
-        let plan = (message == Message::Morning)
-            .then(|| self.plan_of(&day))
-            .flatten();
+        let plan = match message {
+            Message::Morning => self.plan_of(&day),
+            Message::Lone | Message::DueDay => Ok(None),
+        };
+        let plan = match plan {
+            Ok(plan) => plan,
+            Err(e) => {
+                eprintln!("paseka-plugins: {name} of {day}: {e}");
+                return Some(now + RETRY);
+            }
+        };
         let mut items = match self.decide(now, &day, message, &told) {
             Ok(items) => items,
-            Err(_) if plan.is_some() => Vec::new(),
+            // What the owner planned for the day goes whatever the goals' filters say: they named
+            // it for this message at the time they chose, and it is no nudge. Only a message long
+            // past its time (the host was down) keeps to the quiet window and the last call.
+            Err(skip) if plan.is_some() && (skip != LoneSkip::Missed || now - at <= LATE) => {
+                Vec::new()
+            }
             Err(skip) => {
                 if message == Message::Lone || skip != LoneSkip::Off {
                     self.audit(

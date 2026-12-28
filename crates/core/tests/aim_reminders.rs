@@ -1290,7 +1290,12 @@ fn a_day_plan_reaches_that_days_morning_summary_once_and_without_a_due_goal() {
     assert_eq!(payload["items"], json!([]));
     host.morning_summary(t + 60);
     assert_eq!(inbox_event(&root, &morning_event(&host, t)).1, 1);
-    // It is no nudge: the day's budget is untouched, and the plan stays readable.
+    // It is no nudge: no offer of the day was used, and the plan stays readable.
+    let registry = rusqlite::Connection::open(scratch.0.join("state/host.sqlite")).unwrap();
+    let offers: i64 = registry
+        .query_row("SELECT COUNT(*) FROM goal_offer", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(offers, 0);
     let read = plan(&host, &json!({"day": day}), t + 60).unwrap();
     assert_eq!(read["text"], kept["text"]);
     assert_eq!(read["morning_summary_at"], Value::Null, "it was sent");
@@ -1328,6 +1333,38 @@ fn a_day_plan_goes_beside_the_due_goals_and_with_the_nudges_off() {
 }
 
 #[test]
+fn a_day_plan_goes_at_a_time_in_the_quiet_window_but_not_long_after_it() {
+    let scratch = Scratch::new();
+    let t = nine();
+    let (host, _store, root) = aim_host_with_inbox(&scratch, t);
+    // The owner chose 07:30, half an hour before the quiet window ends.
+    host.set_core_setting("morning_summary_time", "07:30", "en")
+        .unwrap();
+    let early = host.morning_at(t).unwrap();
+    plan(
+        &host,
+        &json!({"day": host.day_of(t), "text": "a run"}),
+        early - DAY / 2,
+    )
+    .unwrap();
+    host.morning_summary(early);
+    assert_eq!(
+        morning_payload(&host, &root, early).unwrap()["plan"],
+        json!("a run")
+    );
+    // The host was down all day and starts near midnight: too late for a morning message.
+    let late = t + DAY + 14 * HOUR + HOUR / 2;
+    plan(
+        &host,
+        &json!({"day": host.day_of(late), "text": "a swim"}),
+        t,
+    )
+    .unwrap();
+    host.morning_summary(late);
+    assert_eq!(morning_payload(&host, &root, late), None);
+}
+
+#[test]
 fn a_day_plan_is_replaced_removed_and_refused_outside_its_bounds() {
     let scratch = Scratch::new();
     let t = nine();
@@ -1337,7 +1374,7 @@ fn a_day_plan_is_replaced_removed_and_refused_outside_its_bounds() {
     set("one");
     assert_eq!(set("two")["text"], json!("two"));
     assert_eq!(set("")["text"], Value::Null);
-    assert_eq!(host.plan_of(&day), None);
+    assert_eq!(host.plan_of(&day), Ok(None));
     let today = host.day_of(t);
     plan(&host, &json!({"day": today, "text": "past soon"}), t).unwrap();
     for bad in [
@@ -1352,7 +1389,7 @@ fn a_day_plan_is_replaced_removed_and_refused_outside_its_bounds() {
     }
     // A day that is over is dropped at the next write.
     plan(&host, &json!({"day": day, "text": "new"}), t + DAY).unwrap();
-    assert_eq!(host.plan_of(&today), None);
+    assert_eq!(host.plan_of(&today), Ok(None));
     // With the morning summary off nothing will carry it, and the answer says so.
     host.set_core_setting("morning_summary_time", "", "en")
         .unwrap();

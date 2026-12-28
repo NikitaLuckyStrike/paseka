@@ -66,7 +66,11 @@ The answer to the last question needs a place that the morning reads on any inst
 the agent's tool `day_plan` stores one text per logical day (at most 2,000 characters, today to 31
 days ahead) in the registry's `core_state`, and the morning summary (ADR-0143, item 8) of that day
 carries it as `plan`. A plan is enough for that message, with no goal due, and passes the goals'
-filters (nudges off, the pause, N): the user named it for that morning. It counts as no nudge.
+filters (nudges off, the pause, N, and at its time the quiet window): the user named it for that
+morning and chose the time. It counts as no nudge. Decided over three hours late (the host was down),
+it keeps to the quiet window and the last call as the goals do, and the day's plan is then not sent.
+The policy sends it after an evening's goodnight; only a request for silence that covers the morning
+withholds it.
 `morning_summary_time` empty still sends nothing; the tool then answers `morning_summary_at` null,
 and the assistant keeps the plan where that user's morning briefing reads it. The tool also reads a
 plan, for a morning briefing the assistant assembles itself.

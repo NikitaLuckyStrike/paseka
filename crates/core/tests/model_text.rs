@@ -240,6 +240,14 @@ fn the_lone_goal_nudge_is_one_short_message_or_silence() {
     }
     assert!(!nudge.contains("durable task status/result"), "{nudge}");
     assert!(!nudge.contains("evening summary"), "{nudge}");
+    // The plans the owner named for the morning are not lost to last night's goodnight (ADR-0203).
+    for line in [
+        "A morning summary with `plan` opens with it",
+        "send it although their last words were a goodnight",
+        "Only a request for silence that covers this morning withholds it.",
+    ] {
+        assert!(nudge.contains(line), "{line}: {nudge}");
+    }
     // No tone setting (ADR-0143, amendment of the tone): the payload names none.
     assert!(!nudge.contains("`tone`"), "{nudge}");
     assert!(!nudge.contains("harsh"), "{nudge}");

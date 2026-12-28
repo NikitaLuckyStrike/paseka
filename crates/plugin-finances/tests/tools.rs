@@ -1326,7 +1326,8 @@ fn the_evening_names_the_expenses_only_while_none_is_logged() {
     assert_eq!(unlogged(), json!(["Expenses"]));
     store.ok(
         "finances_log",
-        json!({"words": "got 20", "kind": "income", "amount": "20", "currency": "EUR"}),
+        json!({"words": "got 20", "kind": "income", "amount": "20", "currency": "EUR",
+               "category": "other income"}),
     );
     assert_eq!(unlogged(), json!(["Expenses"]), "an income is no expense");
     store.ok(

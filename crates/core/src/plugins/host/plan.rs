@@ -11,6 +11,7 @@ use serde_json::{Map, Value, json};
 
 use super::{Host, lock, refusal};
 use crate::plugins::layer::is_date;
+use crate::plugins::registry::Registry;
 
 /// Name of the tool that keeps and reads the plans of a day.
 pub const DAY_PLAN: &str = "day_plan";
@@ -62,18 +63,21 @@ fn day_count(day: &str) -> Option<i64> {
     Some(days_from_civil(y, m, d))
 }
 
-impl Host {
-    /// Every plan kept, by day.
-    fn plans(&self) -> Result<BTreeMap<String, String>, String> {
-        let stored = lock(&self.registry).state(PLANS)?;
-        Ok(stored
-            .and_then(|text| serde_json::from_slice(text.as_bytes()).ok())
-            .unwrap_or_default())
-    }
+/// Every plan `registry` keeps, by day.
+fn plans(registry: &Registry) -> Result<BTreeMap<String, String>, String> {
+    Ok(registry
+        .state(PLANS)?
+        .and_then(|text| serde_json::from_slice(text.as_bytes()).ok())
+        .unwrap_or_default())
+}
 
+impl Host {
     /// The owner's plans of the logical day `day`; none when none are kept.
-    pub fn plan_of(&self, day: &str) -> Option<String> {
-        self.plans().ok()?.remove(day)
+    ///
+    /// # Errors
+    /// The registry failed.
+    pub fn plan_of(&self, day: &str) -> Result<Option<String>, String> {
+        Ok(plans(&lock(&self.registry))?.remove(day))
     }
 
     /// The tool [`DAY_PLAN`] at `now`: with `text` keeps the plans of `day` and drops those of
@@ -95,9 +99,8 @@ impl Host {
                 "day must be a day YYYY-MM-DD from today, {today}, to {MAX_AHEAD} days ahead"
             )));
         }
-        let mut plans = self.plans().map_err(internal)?;
-        match args.get("text") {
-            None | Some(Value::Null) => {}
+        let text = match args.get("text") {
+            None | Some(Value::Null) => self.plan_of(day).map_err(internal)?,
             Some(Value::String(text)) => {
                 let text = text.trim();
                 if text.chars().count() > MAX_PLAN {
@@ -105,21 +108,25 @@ impl Host {
                         "text must be at most {MAX_PLAN} characters"
                     )));
                 }
+                // One lock over the read and the write: another session's plan is not lost.
+                let registry = lock(&self.registry);
+                let mut plans = plans(&registry).map_err(internal)?;
                 plans.retain(|kept, _| *kept >= today);
                 if text.is_empty() {
                     plans.remove(day);
                 } else {
                     plans.insert(day.to_owned(), text.to_owned());
                 }
-                lock(&self.registry)
+                registry
                     .set_state(PLANS, &json!(plans).to_string())
                     .map_err(internal)?;
+                plans.remove(day)
             }
             Some(_) => return Err(invalid("text must be a string")),
-        }
+        };
         Ok(json!({
             "day": day,
-            "text": plans.get(day),
+            "text": text,
             "morning_summary_at": self.morning_to_come(day),
         }))
     }
