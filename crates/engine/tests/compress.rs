@@ -870,10 +870,8 @@ fn turn_at(
         cache: None,
     };
     let clock = || NOW;
-    let detached = std::sync::atomic::AtomicBool::new(false);
     let mut rehome = |_: &str| {
         if let Some(id) = detach.take() {
-            detached.store(true, Ordering::SeqCst);
             home.rehome(journal, id).unwrap();
         }
     };
@@ -882,7 +880,6 @@ fn turn_at(
             compressor,
             window,
             clock: &clock,
-            detached: Some(&detached),
         }),
         interim: Some(&mut rehome),
         ..agent(&client, &tools, &mut chain, cwd, &template)
@@ -1066,7 +1063,6 @@ fn a_compacted_turn_sends_its_image_after_the_input_again_and_its_context_last()
             compressor: &mut compressor,
             window: Some(wide()),
             clock: &clock,
-            detached: None,
         }),
         context: Some("Synthetic context."),
         images: vec![image.clone()],
@@ -1739,7 +1735,6 @@ fn a_long_background_turn_answers_without_a_request_over_the_window() {
                 compressor: &mut compressor,
                 window: Some(window),
                 clock: &clock,
-                detached: Some(&std::sync::atomic::AtomicBool::new(true)),
             }),
             ..agent(&client, &tools, &mut Chain::default(), &dir.0, &template)
         }
@@ -1760,6 +1755,9 @@ fn a_long_background_turn_answers_without_a_request_over_the_window() {
             "{earlier} earlier turns, {counts:?}"
         );
         assert_eq!(counts.refused.load(Ordering::SeqCst), 0, "{counts:?}");
+        assert_eq!(counts.steps.load(Ordering::SeqCst), LONG_STEPS + 1);
+        let last = request(turns(&fake).last().unwrap());
+        assert!(last.messages.contains(&user("Read all the pages.")));
     }
 }
 
