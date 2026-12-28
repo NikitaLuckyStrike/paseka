@@ -56,7 +56,8 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   (ADR-0135) whatever its kind; the hive's `reminder_due` and `watchdog_alert` get the reminder policy (decide through the `hive_reminder` tool, the
   tool's send is the only send, `NO_REPLY_DONE` after it) and `reminder_fallback` its own (already delivered, send
   nothing), ADR-0101; the engine's `job_result` gets its own (tell the owner the result of the earlier request the
-  job belongs to), ADR-0102; the core's `evening_summary` its own (one message, the blocks in order, once a day),
+  job belongs to), ADR-0102; a `task_result` whose card is of class `turn`, the answer of a detached owner turn, its
+  own (tell it at once, start no work), ADR-0140 section 5; the core's `evening_summary` its own (one message, the blocks in order, once a day),
   ADR-0139; the core's `goal_nudge` its own (one short message in the agent's usual voice with the given numbers, or
   `NO_REPLY_DONE` after goodnight, while away or with a serious topic open), ADR-0143 section 8; the backup's
   `backup_warning` its own (send nothing now, `NO_REPLY_DONE`, say it once in the next reply to the owner),
