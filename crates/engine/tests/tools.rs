@@ -2980,8 +2980,12 @@ fn search_files_stops_at_the_byte_scan_limit() {
            `grep -nE <pattern> <file>`."})
     );
     assert_eq!(hint, None, "no higher offset has more");
-    let (body, hint) = search(&dir.0, json!({"pattern": "hit", "limit": 1}));
-    assert_eq!(body.get("_incomplete"), None);
+    // More matches than the page shows: here a higher offset does have more.
+    tree(&dir, &[("a.txt", "hit\nhit\n")]);
+    let input = json!({"pattern": "hit", "limit": 1, "context": 1});
+    let (body, hint) = search(&dir.0, input);
+    assert_eq!(body["total_count"], 2);
+    assert!(body["_incomplete"].is_string(), "{body}");
     assert!(hint.is_some_and(|hint| hint.contains("Use offset=1")));
 }
 
