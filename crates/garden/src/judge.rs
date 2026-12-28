@@ -34,6 +34,8 @@ pub struct Waiting {
     pub basis: Basis,
     /// The embedder's model of dense hints.
     pub model: Option<String>,
+    /// Whether it was proposed as taking back something held or said before.
+    pub takes_back: bool,
 }
 
 /// The other fact of an open judged contradiction and the judge's reason.
@@ -165,19 +167,20 @@ pub fn hint_again(
 ///
 /// Failures of the store.
 pub fn waiting(store: &Store, after: i64, limit: usize) -> Result<Vec<Waiting>, EdgeError> {
-    let rows: Vec<(i64, String)> = store
+    let rows: Vec<(i64, String, String)> = store
         .conn()
         .prepare(
-            "SELECT rowid, fact FROM reconcile_queue WHERE state = 'hinted' AND rowid > ?1
+            "SELECT rowid, fact, candidate FROM reconcile_queue
+             WHERE state = 'hinted' AND rowid > ?1
              ORDER BY rowid LIMIT ?2",
         )?
         .query_map(
             params![after, i64::try_from(limit).unwrap_or(i64::MAX)],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?
         .collect::<Result<_, _>>()?;
     let mut out = Vec::with_capacity(rows.len());
-    for (seq, id) in rows {
+    for (seq, id, candidate) in rows {
         let fact = store
             .fact(&FactId(id.clone()))?
             .ok_or_else(|| EdgeError::Corrupt(id.clone()))?;
@@ -201,9 +204,17 @@ pub fn waiting(store: &Store, after: i64, limit: usize) -> Result<Vec<Waiting>, 
             hints: current,
             basis,
             model,
+            takes_back: takes_back(&id, &candidate)?,
         });
     }
     Ok(out)
+}
+
+/// Whether the queued `candidate` of `fact` takes something back; one without the mark does not.
+fn takes_back(fact: &str, candidate: &str) -> Result<bool, EdgeError> {
+    let candidate: serde_json::Value = serde_json::from_slice(candidate.as_bytes())
+        .map_err(|_| EdgeError::Corrupt(fact.to_owned()))?;
+    Ok(candidate["takes_back"] == true)
 }
 
 /// The hints of `fact`, best first, with their basis and model.
@@ -582,7 +593,8 @@ enum Rests {
 
 impl Applied {
     /// Applies verdict `v` on the new `fact` (queued with `candidate`) at `now` after the ones
-    /// before it, by the precedence of [`apply`].
+    /// before it, by the precedence of [`apply`]. A fact that takes something back is never a proof
+    /// of the fact it is called a duplicate of.
     fn apply(
         &mut self,
         edge: &mut Edge<'_>,
@@ -604,6 +616,9 @@ impl Applied {
         let Some(hint) = hint.filter(|_| new_current) else {
             return Ok(Did::of(c7::ReconcileApplied::Stale, None));
         };
+        if v.relation == c7::ReconcileRelation::Duplicate && takes_back(&id.0, candidate)? {
+            return Ok(Did::of(c7::ReconcileApplied::NotApplied, None));
+        }
         let apart = match v.relation {
             c7::ReconcileRelation::Contradiction => false,
             c7::ReconcileRelation::Supersedes => !self.disputed,

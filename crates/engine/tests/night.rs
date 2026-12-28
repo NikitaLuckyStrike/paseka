@@ -38,7 +38,8 @@
 //! with a fact from its own chat, once, and none in doubt; and the source of a fact by who wrote
 //! its line, an event among them, in a session and in a chat export, what that source does to a
 //! person's held facts and card, and the source of the assistant's conclusion recorded in turns of
-//! the owner.
+//! the owner; and a statement taken back, from the mark of stages a and c to the judge's verdict on
+//! the fact it refutes, and an owner's record the model leaves without an answer.
 
 #![allow(missing_docs, clippy::unwrap_used)]
 
@@ -61,7 +62,6 @@ use fake_gateway::{
 };
 use fake_limits::{DAY, Route, Subscriptions, login, store_estimate, weekly};
 use paseka_engine::config::Config;
-use paseka_engine::garden;
 use paseka_engine::gateway::Client;
 use paseka_engine::images::base64;
 use paseka_engine::journal::unix_now;
@@ -72,7 +72,7 @@ use paseka_engine::night::{self, Options, Pass, PassTotals, Settings, Stage, Sto
 use paseka_engine::weekly_limit::FILE as WEEKLY_LIMITS;
 use paseka_engine::wire::c4g::StopReason;
 use paseka_engine::wire::{c7, c10};
-use real_garden::{Garden, owner_turn_call};
+use real_garden::{Garden, digested, found_facts, owner_turn_call, verdicts_on};
 use serde_json::{Value, json};
 
 /// One seedbed record of the fake garden.
@@ -252,6 +252,7 @@ fn fake_garden(state: &Arc<Mutex<GardenState>>) -> FakeGateway {
                                 hints,
                                 basis: c7::HintBasis::Dense,
                                 embedder: Some("e5".to_owned()),
+                                takes_back: c.takes_back,
                             });
                         }
                         state.live.push((id, entity, c.fact.clone()));
@@ -856,7 +857,7 @@ fn seedbed_records_go_through_the_model_to_seedbed_done_with_their_evidence() {
             "confidence": 0.9, "about": "person"}]},
         {"ref": "seed:2", "candidates": [{"entity": "Cafe Moss", "kind": "place",
             "fact": "Cafe Moss closes at 18:00.", "confidence": 0.3, "about": "world"}]},
-        {"ref": "seed:3", "candidates": []}]})
+        {"ref": "seed:3", "candidates": [], "none": "greeting"}]})
     .to_string();
     let rig = Rig::new(vec![turn(&answer, 2_000, 300)], Vec::new());
     seed(&rig.state, "Ada lives at 9 Sample Road now.", "c8:11");
@@ -974,7 +975,8 @@ fn a_malformed_pair_leaves_its_batch_for_the_next_night(first: &str, second: &st
             turn(first, 100, 10),
             turn(second, 100, 10),
             turn(
-                &json!({"records": [{"ref": "seed:1", "candidates": []}]}).to_string(),
+                &json!({"records": [{"ref": "seed:1", "candidates": [], "none": "remark"}]})
+                    .to_string(),
                 100,
                 10,
             ),
@@ -1298,8 +1300,10 @@ fn stage_a_drops_candidates_about_the_assistant_or_an_outsider_before_the_garden
             "never on the owner's entity",
         ],
     );
-    let example = extract::parse_seed(&example, &["seed:1".to_owned()]).unwrap();
-    assert_eq!(example.records[0][0].about, About::Person);
+    let refs = [1, 2, 3].map(|n| format!("seed:{n}"));
+    let example = extract::parse_seed(&example, &refs).unwrap();
+    assert_eq!(example.records[0].candidates[0].about, About::Person);
+    assert!(example.records.iter().all(|record| !record.silent()));
     let state = rig.state.lock().unwrap();
     let done: Vec<Vec<&str>> = state
         .seeds
@@ -2390,6 +2394,7 @@ fn the_judge_asks_only_about_close_hints_and_passes_far_facts_without_a_call() {
                 hints,
                 basis: c7::HintBasis::Dense,
                 embedder: Some("e5".to_owned()),
+                takes_back: None,
             });
         }
     }
@@ -3242,17 +3247,7 @@ fn owner_said(facts: &[(&str, &str)]) -> Answer {
 
 /// The facts the real garden of `rig` finds for `q` now.
 fn found_now(rig: &Rig, q: &str) -> Vec<String> {
-    garden::Client::new(rig.dir.path("garden.sock"))
-        .search(&c7::SearchRequest {
-            q: q.to_owned(),
-            k: Some(10),
-            as_of: None,
-            private: Some(true),
-            no_miss: Some(true),
-            view: None,
-        })
-        .unwrap()
-        .facts
+    found_facts(&rig.dir, q)
         .into_iter()
         .map(|f| f.fact)
         .collect()
@@ -3357,6 +3352,318 @@ fn about(rig: &Rig, name: &str) -> Vec<String> {
         .unwrap()
         .collect::<Result<_, _>>()
         .unwrap()
+}
+
+/// What the garden of a [`Correction`] holds first.
+const LISTS: &str = "Ada Example prefers lists in answers.";
+/// The words that take [`LISTS`] back.
+const NEVER_SAID: &str = "Ada never told how to lay out answers, that was only a guess.";
+
+/// A real garden that holds one fact about Ada Example, and the nights that correct it.
+struct Correction {
+    _daemon: Garden,
+    rig: Rig,
+    settings: Settings,
+    /// The next record's number.
+    next: u32,
+}
+
+impl Correction {
+    /// The garden once `author` recorded `fact` and a night let it in. Later the extraction calls
+    /// answer about their one record or unit with `said` in turn, and the judge gives a fact that
+    /// takes something back `relation` to `fact`.
+    fn of(author: &str, fact: &'static str, said: &[Value], relation: &'static str) -> Self {
+        let entries = fake_archive::entries("old-runtime", Vec::new());
+        Self::over(&entries, author, fact, said, relation)
+    }
+
+    /// [`Correction::of`] beside an archive of `entries`.
+    fn over(
+        entries: &fake_archive::Entries,
+        author: &str,
+        fact: &'static str,
+        said: &[Value],
+        relation: &'static str,
+    ) -> Self {
+        let (rig, settings, daemon) = real_garden_rig(Vec::new(), entries);
+        let mut script = VecDeque::from([json!({"candidates": [ada(fact, None)]})]);
+        script.extend(said.iter().cloned());
+        correcting(&rig.gateway, script, fact, relation);
+        let mut correction = Self {
+            _daemon: daemon,
+            rig,
+            settings,
+            next: 1,
+        };
+        let totals = correction.night(author, fact, &[Stage::Seedbed, Stage::Judge]);
+        assert_eq!(totals.accepted, 1);
+        assert_eq!(correction.found(), [fact]);
+        correction
+    }
+
+    /// Records `text` about Ada Example in a turn of the owner as the words of `author`, then runs
+    /// `stages`.
+    fn night(&mut self, author: &str, text: &str, stages: &[Stage]) -> night::Totals {
+        let input = json!({"fact": text, "entity": "Ada Example",
+            "source_ref": format!("msg:{}", self.next), "author": author});
+        self.next += 1;
+        let seeded = owner_turn_call(&self.rig.dir, "garden_propose", input);
+        assert_eq!(seeded["status"], "seeded");
+        self.run(stages)
+    }
+
+    fn run(&self, stages: &[Stage]) -> night::Totals {
+        let (stop, totals, _) = self.rig.run(&self.settings, stages, None);
+        assert_eq!(stop, Stop::Done);
+        totals
+    }
+
+    /// The texts of the facts found about Ada's answers now, sorted; no unprocessed record.
+    fn found(&self) -> Vec<String> {
+        let mut found: Vec<String> = found_facts(&self.rig.dir, "Ada answers")
+            .into_iter()
+            .filter(|f| f.unprocessed != Some(true))
+            .map(|f| f.fact)
+            .collect();
+        found.sort();
+        found
+    }
+}
+
+/// `candidate` marked as taking something back.
+fn taking_back(mut candidate: Value) -> Value {
+    candidate["takes_back"] = true.into();
+    candidate
+}
+
+/// A model answering each extraction call with the next of `script` about the one record or unit
+/// of its prompt, the judge of stage d by [`verdicts_on`] and stage g by [`summaries_of`].
+fn correcting(
+    gateway: &FakeGateway,
+    script: VecDeque<Value>,
+    refuted: &'static str,
+    relation: &'static str,
+) {
+    let script = Mutex::new(script);
+    gateway.respond(
+        "POST /v1/model/turn",
+        Box::new(move |request| {
+            let (system, prompt) = turn_texts(request);
+            if system == night::person_summary::SUMMARY_SYSTEM {
+                return streamed(&summaries_of(&prompt), 100);
+            }
+            if system.starts_with("You check new facts") {
+                return streamed(&verdicts_on(&prompt, refuted, relation), 100);
+            }
+            let mut answer = script.lock().unwrap().pop_front().unwrap();
+            let answer = if let Some(seed) = prompt_refs(request).pop() {
+                answer["ref"] = seed.into();
+                json!({"records": [answer]})
+            } else {
+                answer["summary"] = "The owner spoke of Ada.".into();
+                answer
+            };
+            streamed(&answer.to_string(), 100)
+        }),
+    );
+}
+
+/// The owner takes back what the assistant recorded: the model words the correction as the opposite
+/// claim, the garden keeps the owner's words, and the refuted fact is out of the summary.
+#[test]
+fn what_the_owner_takes_back_is_closed_and_leaves_the_persons_summary() {
+    let said = json!({"candidates": [taking_back(ada("Ada Example dislikes lists.", None))]});
+    let mut ada = Correction::of("assistant", LISTS, &[said], "supersedes");
+    let stages = [Stage::Seedbed, Stage::Judge, Stage::PersonSummaries];
+    let totals = ada.night("owner", NEVER_SAID, &stages);
+    assert_eq!((totals.takes_back, totals.superseded), (1, 1));
+    assert_eq!(ada.found(), [NEVER_SAID]);
+    let summary = prompts(&ada.rig).pop().unwrap();
+    assert!(summary.contains(NEVER_SAID), "{summary}");
+    assert!(!summary.contains(LISTS), "{summary}");
+}
+
+#[test]
+fn a_statement_taken_back_by_a_lower_source_is_disputed() {
+    let said = json!({"candidates": [taking_back(ada(NEVER_SAID, None))]});
+    let mut ada = Correction::of("owner", LISTS, &[said], "supersedes");
+    let totals = ada.night("assistant", NEVER_SAID, &[Stage::Seedbed, Stage::Judge]);
+    assert_eq!((totals.superseded, totals.contradictions), (0, 1));
+    assert_eq!(ada.found(), [LISTS, NEVER_SAID]);
+    for fact in found_facts(&ada.rig.dir, "Ada answers") {
+        assert_eq!(fact.disputed, Some(true), "{}", fact.fact);
+    }
+}
+
+#[test]
+fn the_garden_keeps_the_mark_for_the_judge_of_a_later_night() {
+    let said = json!({"candidates": [taking_back(ada(NEVER_SAID, None))]});
+    let mut ada = Correction::of("assistant", LISTS, &[said], "supersedes");
+    let totals = ada.night("owner", NEVER_SAID, &[Stage::Seedbed]);
+    assert_eq!((totals.accepted, totals.judged), (1, 0));
+    assert_eq!(ada.found(), [LISTS]);
+    assert_eq!(ada.run(&[Stage::Judge]).superseded, 1);
+    assert_eq!(ada.found(), [NEVER_SAID]);
+}
+
+#[test]
+fn a_fact_called_a_duplicate_of_what_it_takes_back_is_no_proof_of_it() {
+    let said = json!({"candidates": [taking_back(ada(NEVER_SAID, None))]});
+    let mut ada = Correction::of("assistant", LISTS, &[said], "duplicate");
+    let totals = ada.night("owner", NEVER_SAID, &[Stage::Seedbed, Stage::Judge]);
+    assert_eq!((totals.merged, totals.takes_back_duplicate), (0, 1));
+    assert_eq!(ada.found(), [LISTS, NEVER_SAID]);
+    for fact in found_facts(&ada.rig.dir, "Ada answers") {
+        assert_eq!(fact.proof_count, Some(1), "{}", fact.fact);
+    }
+}
+
+#[test]
+fn a_correction_of_one_part_closes_the_wrong_fact_and_keeps_the_right_one() {
+    let whole = "Ada Example wants tables and lists in answers.";
+    let kept = "Ada Example wants tables in answers.";
+    let words = "Ada wants tables in answers, the lists were a guess.";
+    let said = json!({"candidates": [ada(kept, None), taking_back(ada("No lists.", None))]});
+    let mut ada = Correction::of("assistant", whole, &[said], "supersedes");
+    ada.night("owner", words, &[Stage::Seedbed, Stage::Judge]);
+    assert_eq!(ada.found(), [kept, words]);
+}
+
+#[test]
+fn a_correction_about_another_person_leaves_the_fact_alone() {
+    let mut other = taking_back(ada("Bo Example never asked for lists.", None));
+    other["entity"] = "Bo Example".into();
+    let said = json!({"candidates": [other]});
+    let mut ada = Correction::of("assistant", LISTS, &[said], "supersedes");
+    let words = "Bo never asked for lists.";
+    let totals = ada.night("owner", words, &[Stage::Seedbed, Stage::Judge]);
+    assert_eq!((totals.accepted, totals.superseded), (1, 0));
+    assert_eq!(ada.found(), [LISTS]);
+    assert_eq!(about(&ada.rig, "Bo Example"), [words]);
+}
+
+#[test]
+fn a_correction_the_model_answers_with_nothing_twice_waits_in_the_digest_in_its_own_words() {
+    let nothing = json!({"candidates": []});
+    let mut ada = Correction::of(
+        "assistant",
+        LISTS,
+        &[nothing.clone(), nothing],
+        "supersedes",
+    );
+    let totals = ada.night("owner", NEVER_SAID, &[Stage::Seedbed, Stage::Judge]);
+    assert_eq!(
+        (totals.asked_again, totals.own_words, totals.digest),
+        (1, 1, 1)
+    );
+    assert_eq!(ada.found(), [LISTS]);
+    let digest = digested(&ada.rig.dir);
+    assert_eq!(digest.len(), 1);
+    assert_eq!(digest[0].fact, NEVER_SAID);
+    assert_eq!(digest[0].entity.as_deref(), Some("Ada Example"));
+}
+
+/// A line of the owner in the archive takes the fact back; the model rates it as mattering nothing.
+#[test]
+fn stage_c_brings_a_statement_taken_back_to_the_judge_whatever_it_matters() {
+    let line = "No, Ada never asked for lists in answers.";
+    let minor = |fact: &str| {
+        let mut candidate = ada(fact, Some(1));
+        candidate["matters"] = 0.into();
+        candidate
+    };
+    let said = json!({"candidates":
+        [taking_back(minor(line)), minor("Ada Example had tea.")]});
+    let entries = fake_archive::entries(
+        "old-runtime",
+        vec![entry(1, "s-1/m-1", "user", f64::from(ago(1)), line)],
+    );
+    let mut ada = Correction::over(&entries, "assistant", LISTS, &[said], "supersedes");
+    ada.settings.min_matters = (1, 2);
+    let totals = ada.run(&[Stage::History, Stage::Judge]);
+    assert_eq!(
+        (totals.takes_back, totals.screened_minor, totals.superseded),
+        (1, 1, 1)
+    );
+    let found = found_facts(&ada.rig.dir, "Ada answers");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].fact, line);
+    assert_eq!(found[0].source_kind, Some(c7::SourceKind::Raw));
+}
+
+/// Of a batch without a candidate only the owner's record without a reason is asked about again,
+/// alone; its own words then go to the edge, unsure, and the report names the reasons.
+#[test]
+fn only_an_owners_record_left_without_a_reason_is_asked_about_again() {
+    let nothing = json!({"ref": "seed:1", "candidates": []});
+    let batch = json!({"records": [nothing, {"ref": "seed:2", "candidates": [], "none": "greeting"},
+        {"ref": "seed:3", "candidates": []}]});
+    let alone = json!({"records": [nothing]});
+    let script = [batch, alone].map(|answer| turn(&answer.to_string(), 100, 10));
+    let rig = Rig::new(script.into(), Vec::new());
+    seed(&rig.state, "That is not so.", "c8:1");
+    seed(&rig.state, "hello", "c8:2");
+    seed(&rig.state, "The disk is full.", "c8:3");
+    rig.state.lock().unwrap().seeds[2].candidate.source_kind = Some(c7::SourceKind::Agent);
+    let (stop, totals, path) = rig.run(&rig.settings(), &[Stage::Seedbed], None);
+    assert_eq!(stop, Stop::Done);
+    assert_eq!(turn_sizes(&rig.gateway), [3, 1]);
+    let state = rig.state.lock().unwrap();
+    let done: Vec<_> = state.seeds.iter().map(|s| s.done.clone()).collect();
+    assert_eq!(done[1..], [Some(Vec::new()), Some(Vec::new())]);
+    let own = &done[0].as_ref().unwrap()[0];
+    assert_eq!(own.fact, "That is not so.");
+    assert_eq!(own.entity.as_deref(), Some("owner"));
+    assert_eq!((totals.taken, totals.accepted, totals.digest), (3, 0, 1));
+    let lines = report(path.as_ref().unwrap());
+    assert_eq!(
+        lines[0]["none"],
+        json!([{"ref": "seed:2", "none": "greeting"}])
+    );
+    let total = lines.last().unwrap();
+    assert_eq!(
+        (&total["asked_again"], &total["own_words"]),
+        (&json!(1), &json!(1))
+    );
+}
+
+#[test]
+fn an_owners_record_whose_candidates_all_broke_is_asked_about_again_and_taken() {
+    let answer = |candidate: Value| {
+        let records = json!({"records": [{"ref": "seed:1", "candidates": [candidate]}]});
+        turn(&records.to_string(), 100, 10)
+    };
+    let mut broken = ada("Ada Example likes tea.", None);
+    broken["about"] = "colleague".into();
+    let script = vec![answer(broken), answer(ada("Ada Example likes tea.", None))];
+    let rig = Rig::new(script, Vec::new());
+    seed(&rig.state, "Ada likes tea.", "c8:1");
+    let (stop, totals, _) = rig.run(&rig.settings(), &[Stage::Seedbed], None);
+    assert_eq!(stop, Stop::Done);
+    assert_eq!((totals.asked_again, totals.own_words), (1, 0));
+    assert_eq!((totals.dropped, totals.accepted), (1, 1));
+}
+
+/// The first call spends the budget: what it answered is done, and the record it left without an
+/// answer waits for the next night.
+#[test]
+fn a_spent_budget_leaves_an_unanswered_record_for_the_next_night() {
+    let answer = json!({"records": [{"ref": "seed:1", "candidates": []},
+        {"ref": "seed:2", "candidates": [ada("Ada Example likes tea.", None)]}]});
+    let script = vec![turn(&answer.to_string(), 100_000, 10)];
+    let rig = Rig::new(script, Vec::new());
+    seed(&rig.state, "That is not so.", "c8:1");
+    seed(&rig.state, "Ada likes tea.", "c8:2");
+    let settings = Settings {
+        max_usd: Some(0.05),
+        ..rig.settings()
+    };
+    let (stop, totals, _) = rig.run(&settings, &[Stage::Seedbed], None);
+    assert_eq!(stop, Stop::SpendLimit);
+    assert_eq!((totals.taken, totals.asked_again), (1, 0));
+    let state = rig.state.lock().unwrap();
+    let done: Vec<bool> = state.seeds.iter().map(|s| s.done.is_some()).collect();
+    assert_eq!(done, [false, true]);
 }
 
 /// The garden already knows another assistant by the name "Assistant". A rule of this one's work
@@ -3773,6 +4080,7 @@ fn hinted(
         hints: hints.iter().map(|(i, t)| garden_fact(i, t)).collect(),
         basis: c7::HintBasis::Dense,
         embedder: Some("e5".to_owned()),
+        takes_back: None,
     });
 }
 
@@ -3841,7 +4149,7 @@ fn the_judge_sends_hinted_facts_by_entity_and_hands_the_verdicts_and_its_counts_
     let state = rig.state.lock().unwrap();
     assert_eq!(state.judged.len(), 1);
     let done = &state.judged[0];
-    assert_eq!(done.judge, "model-a judge-v4");
+    assert_eq!(done.judge, "model-a judge-v5");
     let verdicts: Vec<(&str, usize)> = done
         .items
         .iter()
@@ -4179,6 +4487,37 @@ fn a_dry_run_of_the_judge_leaves_out_what_the_screen_settles() {
     assert_eq!(rig.turns(), 0);
 }
 
+/// A fact that takes something back is asked about with every hint, however far; an unmarked one
+/// as far is settled without a call.
+#[test]
+fn a_fact_that_takes_something_back_goes_to_the_judge_however_far_its_hints_are() {
+    let rig = Rig::new(Vec::new(), Vec::new());
+    answering(&rig.gateway, 1_000, |_| String::new());
+    let hint = [("f1", "Ada prefers lists.")];
+    hinted(&rig.state, "ada", ("f9", "Ada never said that."), &hint);
+    hinted(&rig.state, "ada", ("f10", "Ada plays chess."), &hint);
+    {
+        let mut state = rig.state.lock().unwrap();
+        for item in &mut state.hinted {
+            item.hints[0].score = 0.3;
+        }
+        state.hinted[0].takes_back = Some(true);
+    }
+    let settings = Settings {
+        judge_min_cosine: 0.9,
+        ..rig.settings()
+    };
+    let (stop, totals, _) = rig.run(&settings, &[Stage::Judge], None);
+    assert_eq!(stop, Stop::Done);
+    assert_eq!((rig.turns(), totals.judge_screened), (1, 1));
+    let prompt = prompts(&rig).concat();
+    assert!(
+        prompt.contains("\"f9\"") && prompt.contains("\"f1\""),
+        "{prompt}"
+    );
+    assert!(!prompt.contains("\"f10\""), "{prompt}");
+}
+
 /// The judge's prompt lines are the ones `ci/judge_eval.py` renders for the judge eval: both
 /// sides are checked against the same golden file, so the eval scores the prompt the night
 /// sends (ADR-0096).
@@ -4208,6 +4547,7 @@ fn the_judge_prompt_matches_the_eval_runners_golden_file() {
                 .collect(),
             basis: c7::HintBasis::Dense,
             embedder: None,
+            takes_back: None,
         }
     };
     let mut items = [
@@ -4235,7 +4575,15 @@ fn the_judge_prompt_matches_the_eval_runners_golden_file() {
             ("f11", "Ada plays chess."),
             &[("f2", "Ада пьёт кофе.")],
         ),
+        item(
+            4,
+            "cam",
+            "Cam Example",
+            ("f12", "Cam never said that, it was a guess."),
+            &[("f4", "Cam prefers lists.")],
+        ),
     ];
+    items[3].takes_back = Some(true);
     let namesake = &mut items[0].hints[0];
     namesake.entity = "a-example".to_owned();
     namesake.source_ref = "chat:7".to_owned();

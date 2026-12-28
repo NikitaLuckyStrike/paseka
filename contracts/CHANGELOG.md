@@ -6,6 +6,12 @@ enum value or operation; a field becoming required; a type or validation keyword
 `else`, `dependentRequired` or `dependentSchemas` added or changed) needs a major bump (minor while `0.x`), an entry
 here and an ADR with `Affects: contract:<id>`. `cargo xtask contracts --base <rev>` enforces it.
 
+## C7 0.37.0
+- `ProposeRequest` and `ReconcileItem` gain the optional `takes_back` (additive, ADR-0096): the fact says that
+  something held true or said before is not so, was not said or was a guess. The garden keeps the mark while the fact
+  waits for the judge and hands it out with the item, and a `duplicate` verdict on such a fact is `not_applied`.
+  Fixtures `ProposeRequest.takes_back`, `ReconcileItem.takes_back` and `ProposeRequest.takes_back_string`.
+
 ## C12 1.5.0
 - A plugin's evening line names what was not logged (additive, ADR-0203). `NotifyPayload` gains the optional
   `no_records`: the names of the numbers of `text` that no record stands behind, empty when every number has one,

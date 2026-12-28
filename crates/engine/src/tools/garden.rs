@@ -157,6 +157,7 @@ impl GardenPropose {
             private: None,
             pin: None,
             identifiers: None,
+            takes_back: None,
         };
         let answer = self
             .garden

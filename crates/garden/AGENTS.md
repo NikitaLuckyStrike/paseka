@@ -435,7 +435,7 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
 - The night's judge (ADR-0096) runs in `paseka-engine night`, never here: `judge` is the
   garden's side. `reconcile_take` hints again the facts whose hints are all closed
   (`judge::hint_again`), gives the due lexical hints, then reads the `hinted` facts
-  with their current hints.
+  with their current hints and `takes_back`, the mark of the queued candidate.
   `reconcile_done` checks every item before it applies any (`judge::check`: a fact that neither
   waits with hints nor was judged is `not_found`, a verdict on a fact not among its hints
   `invalid_request`), adds the judge's `stats` to the counters, then runs `judge::apply` per
@@ -444,7 +444,8 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   `reconcile_judgement` row; only without one are supersedes applied by `edge::source_rank`
   (`Edge::retract` of the hint, kept outside the new fact's interval), one the rank forbids
   becoming a contradiction; only without either is the first duplicate applied, the new fact
-  retracted in favour of the hint with a `duplicate` proof row; a verdict on a hint or fact no
+  retracted in favour of the hint with a `duplicate` proof row, and never for a fact that takes
+  something back; a verdict on a hint or fact no
   longer current is `stale`, others `not_applied`. Every verdict is a `reconcile_judgement` row
   (the audit: both ids, entity, relation, what was applied, note, judge, basis, embedder,
   time), the fact a `reconcile_judged` row, and it leaves the queue; a fact judged before

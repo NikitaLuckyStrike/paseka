@@ -212,7 +212,11 @@ last `total` line:
 - `seedbed`: a batch of records with its outcome: `done` with the edge's outcomes (`accepted`,
   `digest`, `refused`, `duplicate`), `as_written` for secret pointers and pins the edge decided as
   written, or `left` with `why` when the answer was malformed twice; its records wait for the next
-  night. An answer that hits `max_tokens` is not asked again: the batch's line reads `split` and
+  night. `none` lists the owner's records done with an empty list, each with its ref and the model's
+  reason. `unanswered` counts the owner's records of the batch the answer gave neither a candidate
+  nor a reason; each is asked about again and has a line of its own with `asked_again`, its outcome
+  `done`, or `own_words` when its own words went to the digest. An answer that hits `max_tokens` is
+  not asked again: the batch's line reads `split` and
   its two halves follow as lines of their own, halved again down to one record. A single record
   whose answer still hits `max_tokens` is `left` with `why` `the answer hit max_tokens`.
 - `session`: a call of stage c, one unit of the history or a pack of small ones (`units`), with its
@@ -228,6 +232,9 @@ last `total` line:
 - `total`: the run's counts, `stop`, tokens and `usd`; `budget` holds the budget of stages a, c, g
   and h in `usd` with its `source` (`max_usd`, `estimate`, `last estimate` or `default`) and that
   source's `used`, `date`, `reason` and `left_out` (`null` when none of them ran);
+  `takes_back` counts the candidates that take a statement back, `takes_back_duplicate` the judge's
+  `duplicate` verdicts on such facts, not applied, `asked_again` the owner's records asked about a
+  second time and `own_words` those of them sent to the digest in their own words;
   `cards` holds stage h's counts and `summaries` stage g's `written`, `refused`, `left`, `calls` and `usd` (`null` without the
   stage); `split` counts
   the batches split, `dropped` the candidates dropped for breaking their schema, `waiting` the

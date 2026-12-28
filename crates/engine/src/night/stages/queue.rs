@@ -960,6 +960,7 @@ impl Night<'_> {
         message: &Message,
         retold: bool,
     ) -> Option<ProposeRequest> {
+        self.totals.takes_back += u64::from(candidate.takes_back);
         let assistant = &self.settings.assistant_entity;
         let proposal = history_proposal(candidate, message, retold, assistant)
             .and_then(|request| weigh(candidate, retold, self.settings.min_matters, request));
@@ -1297,7 +1298,8 @@ impl Night<'_> {
 
 /// The screen of stage c on the model's own marks (ADR-0186 section 8):
 /// a fact the model says concerns neither the owner nor a close person, or that will matter in a
-/// month less than `least` (the second of it for a retold fact), never reaches the garden.
+/// month less than `least` (the second of it for a retold fact), never reaches the garden. How
+/// much a fact that takes something back matters is no reason to drop it.
 fn weigh(
     candidate: &Candidate,
     retold: bool,
@@ -1308,7 +1310,7 @@ fn weigh(
         return Err(Screened::Foreign);
     }
     let least = if retold { least.1 } else { least.0 };
-    if candidate.matters.is_some_and(|m| m < least) {
+    if !candidate.takes_back && candidate.matters.is_some_and(|m| m < least) {
         return Err(Screened::Minor);
     }
     Ok(request)

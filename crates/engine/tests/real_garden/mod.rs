@@ -14,7 +14,7 @@ use paseka_engine::night::client;
 use paseka_engine::policy::Origin;
 use paseka_engine::tools::{Context, GardenPropose, GardenSearch, Interrupt, Registry};
 use paseka_engine::wire::c7;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::fake_gateway::Scratch;
 
@@ -121,6 +121,62 @@ pub(crate) fn processed(dir: &Scratch, record: &str, old: Option<&str>) -> Strin
         assert_eq!(outcome.applied, c7::ReconcileApplied::Superseded);
     }
     fact
+}
+
+/// The facts the garden in `dir` finds for `q` now, private ones included.
+pub(crate) fn found_facts(dir: &Scratch, q: &str) -> Vec<c7::Fact> {
+    Client::new(dir.path("garden.sock"))
+        .search(&c7::SearchRequest {
+            q: q.to_owned(),
+            k: Some(10),
+            as_of: None,
+            private: Some(true),
+            no_miss: Some(true),
+            view: None,
+        })
+        .unwrap()
+        .facts
+}
+
+/// The proposals waiting in the digest of the garden in `dir`.
+pub(crate) fn digested(dir: &Scratch) -> Vec<c7::ProposeRequest> {
+    let store = rusqlite::Connection::open(dir.path("garden.sqlite3")).unwrap();
+    let mut st = store
+        .prepare("SELECT candidate FROM edge_proposal WHERE status = 'queued' ORDER BY id")
+        .unwrap();
+    st.query_map([], |r| r.get::<_, String>(0))
+        .unwrap()
+        .map(|candidate| serde_json::from_slice(candidate.unwrap().as_bytes()).unwrap())
+        .collect()
+}
+
+/// An answer of stage d with `relation` between each fact that takes something back and its hint
+/// worded `refuted`, and no other verdict.
+pub(crate) fn verdicts_on(prompt: &str, refuted: &str, relation: &str) -> String {
+    let lines: Vec<Value> = prompt
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let refutes = |hint: &Value| {
+        lines
+            .iter()
+            .any(|l| l["earlier"]["ref"] == *hint && l["earlier"]["text"] == refuted)
+    };
+    let items: Vec<Value> = lines
+        .iter()
+        .filter_map(|l| l.get("new"))
+        .map(|new| {
+            let verdicts: Vec<Value> = new["hints"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|&hint| new["takes_back"] == true && refutes(hint))
+                .map(|hint| json!({"hint": hint, "relation": relation}))
+                .collect();
+            json!({"ref": new["ref"], "verdicts": verdicts})
+        })
+        .collect();
+    json!({ "items": items }).to_string()
 }
 
 impl Drop for Garden {

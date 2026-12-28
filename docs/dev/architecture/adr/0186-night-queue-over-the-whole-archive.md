@@ -99,7 +99,8 @@ bounds what a night reads and changes nothing else. The template of a new instal
    every line had the time of its file). A candidate marked `ended`, a state the line tells as over
    ("lived there"), ends at the latest at the time of its line, so it is history and never the
    present; the report counts those in `ended`.
-   The prompt `QUEUE_SYSTEM` adds two marks to ADR-0078's candidates: `about: moment`, a passing state, screened before the
+   The prompt `QUEUE_SYSTEM` shares the mark `takes_back` with stage a (ADR-0078 section 3) and adds
+   two marks to ADR-0078's candidates: `about: moment`, a passing state, screened before the
    garden like `assistant`, and `retold`, a fact from a retelling, proposed with `source_kind`
    `agent`; so is every fact of a group the label calls a retelling. A fact of a line whose author
    (`who`, or the one a line of a chat export names, its role `assistant` before its name) is
@@ -196,7 +197,9 @@ bounds what a night reads and changes nothing else. The template of a new instal
      judge only about the hints at 0.90 or closer (`judge_min_cosine`, measured on the e5
      encoder: the near-duplicates of the v1.1 gardens were 0.92 and over, different facts of one
      entity from 0.84 up) and hands a fact with no such hint to `reconcile_done` as compatible,
-     with no call, under the label `cosine<0.90 <encoder>`. Once its budget is spent the walk
+     with no call, under the label `cosine<0.90 <encoder>`. A fact that takes something back is asked
+     about with all its hints, however far: its words need not be close to those it refutes. Once
+     its budget is spent the walk
      goes on screening without calls. What it leaves stays in the garden's queue, out of every
      reader's sight.
    - *The backlog first.* After stage b, which calls no model, a night judges the facts earlier
@@ -219,7 +222,8 @@ bounds what a night reads and changes nothing else. The template of a new instal
      `mine` (it concerns the owner or a close person) and `matters` (0 to 3, how much it will
      still matter a year after its line; a month before 2026-12-25), and a new `about: code` for what code, a script or a config does.
      A candidate with `mine` false, `matters` under 1 (under 2 for a retold one, proposed as
-     `agent`) or `about` code never reaches the garden. A first variant with 2 and 3 cut 562 of
+     `agent`) or `about` code never reaches the garden; `matters` drops no candidate that takes a
+     statement back. A first variant with 2 and 3 cut 562 of
      1,300 candidates of one archive and its gold score with them (the card's report). The prompt names what not to write
      (announcements, lectures, other people's biographies from channels, one-off logistics) and
      asks first for the owner's preferences, decisions and relations to people.

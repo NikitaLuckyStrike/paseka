@@ -1126,6 +1126,7 @@ impl<R: Retriever> Garden<R> {
                     search::Basis::Lexical => c7::HintBasis::Lexical,
                 },
                 embedder: w.model,
+                takes_back: w.takes_back.then_some(true),
             });
         }
         Ok(c7::ReconcileTakeResponse { items })

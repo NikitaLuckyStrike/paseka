@@ -570,6 +570,7 @@ fn every_archive_hit_is_proposed_as_a_raw_seedbed_record_and_shows_its_seed_ref(
         private: None,
         pin: None,
         identifiers: None,
+        takes_back: None,
     };
     assert_eq!(
         proposed(&garden),

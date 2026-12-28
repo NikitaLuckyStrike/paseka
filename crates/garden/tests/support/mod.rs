@@ -1142,6 +1142,7 @@ pub(crate) fn candidate(text: &str, source: c7::SourceKind) -> c7::ProposeReques
         private: None,
         pin: None,
         identifiers: None,
+        takes_back: None,
     }
 }
 
@@ -1164,6 +1165,7 @@ pub(crate) fn cand(entity: &str, fact: &str) -> c7::ProposeRequest {
         private: None,
         pin: None,
         identifiers: None,
+        takes_back: None,
     }
 }
 

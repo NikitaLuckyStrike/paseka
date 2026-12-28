@@ -4,8 +4,8 @@
 //! `people.json` of the state directory, without a card, and every run counts them again at its
 //! end. A person's held facts are kept once by their words, from the source that ranks highest, so
 //! a retelling of the same fact does not count twice, unless their identifiers differ: one name may
-//! be two people. An old statement of a changing state is dated into the past here: a person's by
-//! [`age`], the owner's by [`age_owner`].
+//! be two people, or only one of them takes something back. An old statement of a changing state is
+//! dated into the past here: a person's by [`age`], the owner's by [`age_owner`].
 
 use std::collections::BTreeMap;
 use std::io;
@@ -252,6 +252,7 @@ impl Ledger {
             .filter(|&n| {
                 let held = &person.held[n].request;
                 held.identifiers == request.identifiers
+                    && held.takes_back == request.takes_back
                     && overlap(&stems(&held.fact), &said) >= SAME_STEMS
             })
             .collect();
@@ -327,8 +328,11 @@ fn weigh_down(request: &mut ProposeRequest, age: f64) {
 /// time of its line), at `now`: it starts when it was stated; one older than [`STALE_SECONDS`]
 /// with no end given ends [`STALE_SECONDS`] after it, so the garden keeps it as history; and its
 /// confidence halves every [`HALF_LIFE_YEARS`] of age, not below [`LEAST_CONFIDENCE`]. Whether it
-/// was dated into the past.
+/// was dated into the past. A request that takes something back is no state and stays as it is.
 pub fn age(request: &mut ProposeRequest, stated: Option<f64>, now: f64) -> bool {
+    if request.takes_back == Some(true) {
+        return false;
+    }
     let Some(from) = request.valid_from.or(stated) else {
         return false;
     };
