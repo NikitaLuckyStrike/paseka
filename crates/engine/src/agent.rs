@@ -644,7 +644,7 @@ impl Agent<'_> {
     /// prefill or retried; a `tool_use` reply without a call is nudged up to 3 times in a row;
     /// any other step ends the loop with its stop reason unless `end` or `tool_use` and a policy
     /// continues. After `max_steps` steps one more request without tools asks for a summary.
-    /// With a compaction, a step whose prompt reached [`Compaction::between_steps`] is preceded
+    /// With a compaction, a step whose prompt reached [`compress::Window::emergency_tokens`] is preceded
     /// by one, and a step answered `context_too_long` is compacted and retried;
     /// [`MAX_COMPRESSION_ATTEMPTS`] bounds both until a step's usage proves a compaction brought
     /// the prompt under that limit.
@@ -836,14 +836,14 @@ impl Agent<'_> {
     }
 
     /// Takes a step's usage; the first prompt size after a compaction that is under the limit
-    /// of [`Compaction::between_steps`] in the window in use proves the compaction worked and
+    /// of [`compress::Window::emergency_tokens`] in the window in use proves the compaction worked and
     /// gives the turn its compactions back. A rough estimate never does.
     fn observe(&mut self, usage: &Usage, compactions: &mut usize) {
         let max_tokens = self.template.max_tokens;
         let Some(compaction) = &mut self.compaction else {
             return;
         };
-        let limit = compaction.between_steps(compaction.overflow_window(max_tokens));
+        let limit = compaction.overflow_window(max_tokens).emergency_tokens();
         let after = compaction.compressor.observe(usage, compaction.window);
         if after.is_some_and(|tokens| tokens > 0 && tokens < limit) {
             *compactions = 0;
@@ -868,7 +868,7 @@ impl Agent<'_> {
         Ok(compacted)
     }
 
-    /// Compacts the turn when the next step's prompt reached [`Compaction::between_steps`] of a
+    /// Compacts the turn when the next step's prompt reached [`compress::Window::emergency_tokens`] of a
     /// known window and the turn has compactions left; whether it did, or how the turn ends.
     /// Otherwise, with or without a window, a step after tool calls may prune old tool results
     /// ([`Agent::prune`]).
@@ -884,7 +884,7 @@ impl Agent<'_> {
         };
         let now = (compaction.clock)();
         let due = compaction.window.is_some_and(|window| {
-            let limit = compaction.between_steps(window);
+            let limit = window.emergency_tokens();
             *compactions < MAX_COMPRESSION_ATTEMPTS
                 && compaction
                     .compressor
@@ -1313,7 +1313,8 @@ fn compact(
         .compressor
         .compress(&live.conversation(), window, now, interrupt)
         .ok_or(Ended::Interrupted)?;
-    let Compression::Compacted { messages, .. } = compression else {
+    let (Compression::Compacted { messages, .. } | Compression::Pruned { messages }) = compression
+    else {
         return Ok(None);
     };
     let size = Size::of(&messages);

@@ -15,7 +15,6 @@ use std::ffi::OsString;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -283,8 +282,8 @@ impl Window {
         }
     }
 
-    /// Prompt tokens from which a turn that waits for its answer compacts between its steps:
-    /// halfway from the threshold to the context length.
+    /// Prompt tokens from which a turn compacts between its steps, in the chat and in the
+    /// background alike: halfway from the threshold to the context length.
     pub fn emergency_tokens(&self) -> u64 {
         self.threshold_tokens + self.context_length.saturating_sub(self.threshold_tokens) / 2
     }
@@ -385,22 +384,9 @@ pub struct Compaction<'a> {
     pub window: Option<Window>,
     /// The unix time now.
     pub clock: &'a dyn Fn() -> i64,
-    /// Set once the turn writes a detached turn's background session; `None` for a turn that
-    /// never detaches.
-    pub detached: Option<&'a AtomicBool>,
 }
 
 impl Compaction<'_> {
-    /// Prompt tokens of `window` from which the turn compacts between its steps: the threshold
-    /// once it writes a detached turn's background session, else [`Window::emergency_tokens`].
-    pub fn between_steps(&self, window: Window) -> u64 {
-        if self.detached.is_some_and(|d| d.load(Ordering::SeqCst)) {
-            window.threshold_tokens
-        } else {
-            window.emergency_tokens()
-        }
-    }
-
     /// The window an overflow compaction sizes its budgets by, for requests reserving
     /// `max_tokens`.
     pub(crate) fn overflow_window(&self, max_tokens: u64) -> Window {
@@ -445,6 +431,12 @@ pub enum Compression {
         messages: Vec<Message>,
         /// How the summary was made.
         summary: Summary,
+    },
+    /// Nothing new to summarize, but the old tool results and long tool arguments, replaced as
+    /// before a summary, freed enough: the long steps of one turn after its request.
+    Pruned {
+        /// The messages in order.
+        messages: Vec<Message>,
     },
     /// Nothing to compact.
     Skipped(Skip),
@@ -838,7 +830,9 @@ impl Compressor {
         let compression = self
             .compress(&live, window, now, interrupt)
             .ok_or(Error::Interrupted)?;
-        if let Compression::Compacted { messages, .. } = &compression {
+        if let Compression::Compacted { messages, .. } | Compression::Pruned { messages } =
+            &compression
+        {
             home.compact(journal, messages, now)?;
         }
         Ok(compression)
@@ -860,6 +854,7 @@ impl Compressor {
         }
         let tail_budget = self.tail_token_budget(window);
         let pointers = self.pointers();
+        let unpruned: usize = rows.iter().map(budget_tokens).sum();
         self.prune_old_tool_results(&mut rows, tail_budget, pointers.as_ref());
         let echoes = blank_echoes_after(&rows, last_user_index(&rows, 0));
         if !echoes.is_empty() {
@@ -883,7 +878,7 @@ impl Compressor {
             }
         }
         if start >= end {
-            return Some(Compression::Skipped(Skip::NoWindow));
+            return Some(self.pruned(rows, unpruned, pointers.as_ref(), Skip::NoWindow));
         }
 
         let before = (
@@ -892,7 +887,7 @@ impl Compressor {
         );
         let window_rows = self.summary_window(&rows, start, end);
         if window_rows.turns.is_empty() {
-            return Some(Compression::Skipped(Skip::NothingNew));
+            return Some(self.pruned(rows, unpruned, pointers.as_ref(), Skip::NothingNew));
         }
         let turns = &window_rows.turns;
 
@@ -937,6 +932,32 @@ impl Compressor {
             self.supersede(pointers, &messages);
         }
         Some(Compression::Compacted { messages, summary })
+    }
+
+    /// The result of a compaction that has nothing to summarize for the reason `skip`: `rows`, whose
+    /// old tool results were replaced, when that freed at least a twentieth of their `unpruned` rough
+    /// tokens. The tail always holds the turn's request, so after two compactions of a long turn
+    /// its own steps are all there is to shorten.
+    fn pruned(
+        &mut self,
+        mut rows: Vec<Row>,
+        unpruned: usize,
+        pointers: Option<&Pointers>,
+        skip: Skip,
+    ) -> Compression {
+        let left: usize = rows.iter().map(budget_tokens).sum();
+        if left.saturating_mul(20) > unpruned.saturating_mul(19) {
+            return Compression::Skipped(skip);
+        }
+        sanitize_tool_pairs(&mut rows);
+        let messages = unflatten(rows);
+        if let Some(pointers) = pointers {
+            self.supersede(pointers, &messages);
+        }
+        self.state.prune_rearm = 0;
+        self.state.reading = Reading::AfterCompaction;
+        self.state.verify = true;
+        Compression::Pruned { messages }
     }
 
     /// The summary text of a compaction of `turns` at unix time `now` and how it was made:
