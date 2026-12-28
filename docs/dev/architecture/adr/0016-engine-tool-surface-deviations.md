@@ -181,6 +181,7 @@ matched up to them or not at all. `\s` and `\S` are Python's.
 | Text | Upstream | Why |
 |---|---|---|
 | The hint of exit code 124 ends after `Raise timeout= (foreground max 600s).` | `tools/terminal_hints.py` `_EXIT_CODE_HINTS` | Its closing clause `or run it with background=true and notify_on_complete=true` points to parameters the engine ignores (section 1), as the clause left out of the timeout error does; a model following it reruns the command in the foreground. |
+| A successful `gh issue list` without `comments` in its command, and without a `gh issue view` beside it, gets a hint: the one `gh issue list --json number,title,body,comments` call with an explicit `--limit` that reads what `gh issue view` would read issue by issue, and what that call leaves out | none | Measured on 2026-12-28: in 11 of 20 turns that summed up 15 issues, the model read them one by one, about 30 calls of `gh`. The core skills have none for GitHub. A new one would put a line into the system prompt of every install, with or without `gh`, and cost a request to open it; the hint costs nothing until the list is there, just before the calls it saves. |
 
 ### 9. Lifecycle guard
 
