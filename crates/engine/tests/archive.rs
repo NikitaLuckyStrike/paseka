@@ -1,17 +1,20 @@
 //! `archive_search` and `archive_read` through the registry on a synthetic journal, a fake C7
 //! garden and a fake C10 archive with its forest: the tier order garden, forest, history, archive
-//! (ADR-0079), the forget filter of dialogue hits and forest records, the lift of
-//! archive hits into the seedbed, text and binary originals, and an archive that is unset or
-//! unreachable. One test lifts into the workspace-built `paseka-garden serve`.
+//! (ADR-0079), the forget filter of dialogue hits and forest records, the author of an archive
+//! hit's entries, the lift of archive hits into the seedbed, text and binary originals, and an
+//! archive that is unset or unreachable. One test lifts into the workspace-built
+//! `paseka-garden serve`.
 
 #![allow(missing_docs, clippy::unwrap_used)]
 
+mod fake_archive;
 mod fake_gateway;
 mod journal_turns;
 mod real_garden;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use fake_archive::event_text;
 use fake_gateway::{FakeGateway, Scratch, json_bytes};
 use journal_turns::append_turn;
 use paseka_engine::journal::marks::Target;
@@ -616,6 +619,110 @@ fn every_archive_hit_is_proposed_as_a_raw_seedbed_record_and_shows_its_seed_ref(
             candidate("a picture of the shed", "archive:22bb", None),
         ]
     );
+}
+
+#[test]
+fn a_hit_shows_its_authors_and_is_lifted_as_the_agents_only_when_all_of_them_are() {
+    let event = event_text("The shed door is open.");
+    let said = "the shed key";
+    let (user, assistant) = (Some("user"), Some("assistant"));
+    let (event_role, person) = (Some("event"), Some("Ada"));
+    let (agent, raw) = (c7::SourceKind::Agent, c7::SourceKind::Raw);
+    let cases = [
+        (event.as_str(), vec![user], vec![event_role], agent),
+        (event.as_str(), vec![event_role], vec![event_role], agent),
+        (
+            event.as_str(),
+            vec![user, event_role],
+            vec![event_role, event_role],
+            agent,
+        ),
+        (said, vec![user], vec![user], raw),
+        (said, vec![assistant], vec![assistant], agent),
+        (said, vec![person], vec![person], raw),
+        (said, vec![None], vec![None], raw),
+        (said, vec![user, assistant], vec![user, assistant], raw),
+    ];
+    let hits = cases
+        .iter()
+        .zip(1..)
+        .map(|((text, stored, ..), n)| {
+            let entries = stored
+                .iter()
+                .map(|who| c10::Entry {
+                    who: who.map(str::to_owned),
+                    ..entry("dialogue", "side/9/1")
+                })
+                .collect();
+            c10::Hit {
+                text: Some((*text).to_owned()),
+                ..hit(&format!("0{n}"), entries)
+            }
+        })
+        .collect();
+    let garden = fake_garden(vec![]);
+    let archive = fake_archive(hits);
+    let world = World::new(&garden, &archive);
+
+    let body = world.ok("archive_search", json!({"query": "shed"}));
+
+    let lifted = proposed(&garden);
+    let shown = body["archive"].as_array().unwrap();
+    assert_eq!((shown.len(), lifted.len()), (cases.len(), cases.len()));
+    for ((found, candidate), (text, stored, authors, source)) in
+        shown.iter().zip(&lifted).zip(&cases)
+    {
+        let whos: Vec<Option<&str>> = found["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["who"].as_str())
+            .collect();
+        assert_eq!(whos, *authors, "{text} by {stored:?}");
+        assert_eq!(candidate.source_kind, Some(*source), "{text} by {stored:?}");
+    }
+}
+
+#[test]
+fn a_search_for_the_owner_leaves_out_an_event_stored_as_the_owners_and_does_not_lift_it() {
+    let by = |who: &str, id: &str, text: &str| c10::Hit {
+        text: Some(text.into()),
+        ..hit(
+            id,
+            vec![c10::Entry {
+                who: Some(who.into()),
+                ..entry("dialogue", "side/9/1")
+            }],
+        )
+    };
+    let event = event_text("The shed door is open.");
+    let garden = fake_garden(vec![]);
+    for (who, hits, kept) in [
+        (
+            "user",
+            vec![by("user", "01", &event), by("user", "02", "the shed key")],
+            "02",
+        ),
+        ("event", vec![by("event", "03", &event)], "03"),
+    ] {
+        let archive = fake_archive(hits);
+        let world = World::new(&garden, &archive);
+
+        let body = world.ok("archive_search", json!({"query": "shed", "who": who}));
+
+        let shown = body["archive"].as_array().unwrap();
+        let ids: Vec<&str> = shown.iter().map(|h| h["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, [kept]);
+        assert_eq!(shown[0]["entries"][0]["who"], who);
+        assert_eq!(body.get("lift_error"), None);
+        let asked = bodies(&archive, "POST /v1/search");
+        assert_eq!(asked, [json!({"q": "shed", "who": who, "limit": 10})]);
+    }
+    let refs: Vec<String> = proposed(&garden)
+        .into_iter()
+        .map(|candidate| candidate.source_ref)
+        .collect();
+    assert_eq!(refs, ["archive:02", "archive:03"]);
 }
 
 #[test]
