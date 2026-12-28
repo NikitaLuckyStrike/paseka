@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::io::{self, BufRead as _, BufReader, Read as _};
 use std::path::{Component, Path};
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 
 use paseka_contracts::generated::c4g;
 use regex_lite::Regex;
@@ -20,11 +20,11 @@ use super::read::not_regular;
 use super::redact::{Flags, Redactor};
 use super::safety::read_block_error;
 use super::tracker::{Call, Shared};
-use super::walk::{self, End, Kind, Step, Unreadable};
+use super::walk::{self, End, Kind, Limit, MAX_SCAN_TIME, Step, Unreadable};
 use super::{
     Args, Context, Interrupt, Output, SEARCH_FILES, Tool, arg_with, choice_arg, file_name,
     integer_arg, json_array, json_object, json_str, object_schema, py_int, realpath, resolve,
-    text_arg,
+    text_arg, thousands,
 };
 
 /// Results one call returns when it names no `limit`.
@@ -50,7 +50,9 @@ const PIECE_OVERLAP: usize = 4 * 1024;
 /// Most bytes of a line matched at once for a pattern whose match may be longer than
 /// [`PIECE_OVERLAP`].
 const LONG_PIECE: usize = 8 * PIECE;
-/// The `limit_reason` of a search stopped by the bytes or entries it may read.
+/// Files a search by name keeps before it drops those past the page.
+const KEPT_FILES: usize = 1000;
+/// The `limit_reason` of a search a [`Limit`] stopped.
 const SCAN_LIMIT: &str = "scan_limit";
 
 const DESCRIPTION: &str = "Search file contents or find files by name. Use this instead of \
@@ -281,26 +283,33 @@ impl<'a> Request<'a> {
             format!("*{name}")
         };
         let glob = Pattern::parse(&glob).map_err(|e| format!("Search failed: {e}"))?;
+        let fetch = self.offset.saturating_add(self.limit);
+        let newest = |files: &mut Vec<(SystemTime, String)>| {
+            crate::sort::sort_by(files, |a, b| b.0.cmp(&a.0));
+            files.truncate(fetch);
+        };
         let mut files: Vec<(SystemTime, String)> = Vec::new();
-        let mut scan_limited = false;
+        let mut stop = None;
         if is_dir {
-            let walked = walk::walk(root, interrupt, |comps, path, kind| {
+            let until = Instant::now() + MAX_SCAN_TIME;
+            let walked = walk::walk(root, until, interrupt, |comps, path, kind| {
                 if kind == Kind::File && glob.matches(&comps[comps.len() - 1..]) {
                     files.push((modified(path), join(shown, comps)));
+                    if files.len() >= fetch.saturating_mul(2).max(KEPT_FILES) {
+                        newest(&mut files);
+                    }
                 }
                 Step::Continue
             })?;
             match walked.end {
                 End::Interrupted => return Err("interrupted".into()),
-                End::ScanLimit => scan_limited = true,
+                End::Limited(limit, comps) => stop = Some((limit, join(shown, &comps))),
                 End::Complete | End::Stopped => {}
             }
         } else if glob.matches(&[file_name(root)]) {
             files.push((modified(root), shown.to_owned()));
         }
-        crate::sort::sort_by(&mut files, |a, b| b.0.cmp(&a.0));
-        let fetch = self.offset.saturating_add(self.limit);
-        files.truncate(fetch);
+        newest(&mut files);
         let fetched = files.len();
         let page = files
             .into_iter()
@@ -311,8 +320,8 @@ impl<'a> Request<'a> {
         Ok(Found {
             total: fetched,
             files: page,
-            truncated: fetched >= fetch || scan_limited,
-            limit_reason: scan_limited.then_some(SCAN_LIMIT),
+            truncated: fetched >= fetch || stop.is_some(),
+            stop,
             ..Found::default()
         })
     }
@@ -343,17 +352,20 @@ impl<'a> Request<'a> {
             out: Found::default(),
             lines: 0,
             read: 0,
+            until: Instant::now() + MAX_SCAN_TIME,
             separator_due: false,
             unreadable: Unreadable::default(),
         };
+        let until = scan.until;
         let wanted = |comps: &[String]| match &filter {
             None => true,
             Some(f) if f.is_name() => f.matches(&comps[comps.len() - 1..]),
             Some(f) => f.matches(comps),
         };
         let mut halt = None;
+        let mut stopped_at = shown.to_owned();
         if is_dir {
-            let walked = walk::walk(root, interrupt, |comps, path, kind| {
+            let walked = walk::walk(root, until, interrupt, |comps, path, kind| {
                 match kind {
                     Kind::Dir => {
                         return match &filter {
@@ -369,6 +381,7 @@ impl<'a> Request<'a> {
                     Ok(None) => Step::Continue,
                     Ok(Some(stop)) => {
                         halt = Some(stop);
+                        stopped_at = display;
                         Step::Stop
                     }
                     Err(e) => {
@@ -378,11 +391,14 @@ impl<'a> Request<'a> {
                 }
             })?;
             scan.unreadable.absorb(walked.unreadable);
-            halt = halt.or(match walked.end {
-                End::ScanLimit => Some(Halt::ScanLimit),
-                End::Interrupted => Some(Halt::Interrupted),
-                End::Complete | End::Stopped => None,
-            });
+            match walked.end {
+                End::Limited(limit, comps) => {
+                    halt = Some(Halt::Limit(limit));
+                    stopped_at = join(shown, &comps);
+                }
+                End::Interrupted => halt = Some(Halt::Interrupted),
+                End::Complete | End::Stopped => {}
+            }
         } else if admits_file(filter.as_ref(), root) {
             halt = scan
                 .file(root, shown)
@@ -391,14 +407,14 @@ impl<'a> Request<'a> {
         let mut found = scan.out;
         match halt {
             Some(Halt::Interrupted) => return Err("interrupted".into()),
-            Some(Halt::ScanLimit) => found.limit_reason = Some(SCAN_LIMIT),
+            Some(Halt::Limit(limit)) => found.stop = Some((limit, stopped_at)),
             Some(Halt::Fetched) | None => {}
         }
         let empty = found.matches.is_empty() && found.files.is_empty() && found.counts.is_empty();
-        if let (true, Some(first)) = (empty, scan.unreadable.first()) {
+        if let (true, None, Some(first)) = (empty, &found.stop, scan.unreadable.first()) {
             return Err(format!("Search failed: {first}"));
         }
-        found.truncated = found.limit_reason.is_some()
+        found.truncated = found.stop.is_some()
             || (self.mode == Mode::Content && found.total > self.offset.saturating_add(self.limit));
         Ok(found)
     }
@@ -437,8 +453,9 @@ impl<'a> Request<'a> {
         if found.truncated {
             fields.push(("truncated", "true".into()));
         }
-        if let Some(reason) = found.limit_reason {
-            fields.push(("limit_reason", json_str(reason)));
+        if let Some((limit, at)) = &found.stop {
+            fields.push(("limit_reason", json_str(SCAN_LIMIT)));
+            fields.push(("_incomplete", json_str(&self.incomplete(*limit, at))));
         }
         if omitted > 0 {
             let note = format!(
@@ -461,8 +478,9 @@ impl<'a> Request<'a> {
             fields.push(("_warning", json_str(warning)));
         }
         let mut text = json_object(fields);
-        if found.truncated {
-            let next = self.offset.saturating_add(self.limit);
+        let next = self.offset.saturating_add(self.limit);
+        // A search a limit stopped has no more results at a higher offset, unless its page is full.
+        if found.truncated && (found.stop.is_none() || found.total >= next) {
             let _ = write!(
                 text,
                 "\n\n[Hint: Results truncated. Use offset={next} to see more, or narrow with a \
@@ -470,6 +488,51 @@ impl<'a> Request<'a> {
             );
         }
         Output::ok(text)
+    }
+
+    /// What a search that `limit` stopped at the path `at` says: that it is incomplete, from where
+    /// on, and how to search the rest.
+    fn incomplete(&self, limit: Limit, at: &str) -> String {
+        let reached = match limit {
+            Limit::Bytes => format!(
+                "it read {} MiB of file content, the most one call reads",
+                MAX_SCAN_BYTES / (1024 * 1024)
+            ),
+            Limit::Entries => format!(
+                "it read {} directory entries, the most one call reads",
+                thousands(walk::MAX_SCAN_ENTRIES)
+            ),
+            Limit::Held => format!(
+                "that directory has too many entries for this tool, which holds {} at most",
+                thousands(walk::MAX_HELD_ENTRIES)
+            ),
+            Limit::Time => format!("its {} s were up", MAX_SCAN_TIME.as_secs()),
+        };
+        let narrow = match (limit, self.files) {
+            (Limit::Held, true) => {
+                "Search the other directories by `path`, and this one in terminal with `find <dir> \
+                 -name <glob>`."
+            }
+            (Limit::Held, false) => {
+                "Search the other directories by `path`, and this one in terminal with `grep -rnE \
+                 <pattern> <dir>`."
+            }
+            (Limit::Bytes, _) => {
+                "Search the subdirectories one by one with `path`, or read fewer files with a \
+                 `file_glob` such as '*.md'. A file larger than that is for terminal: `grep -nE \
+                 <pattern> <file>`."
+            }
+            (_, true) => "Search the subdirectories one by one with `path`.",
+            (_, false) => {
+                "Search the subdirectories one by one with `path`, or give a `file_glob` that \
+                 names directories, such as 'docs/**/*.md': the others are then not entered."
+            }
+        };
+        format!(
+            "NOT EVERYTHING WAS SEARCHED: the search goes in name order and stopped at {at}, since \
+             {reached}. What comes from there on was not searched, so a match may still be there. \
+             {narrow}"
+        )
     }
 }
 
@@ -488,7 +551,8 @@ struct Found {
     files: Vec<String>,
     counts: Vec<(String, usize)>,
     truncated: bool,
-    limit_reason: Option<&'static str>,
+    /// The limit that stopped the search, and the path it did not get past.
+    stop: Option<(Limit, String)>,
     /// Lines [`Matched::Unknown`] was the answer for, and the path and number of the first.
     partial: usize,
     first_partial: Option<(String, usize)>,
@@ -520,7 +584,7 @@ enum Matched {
 enum Halt {
     /// The fetch limit of output lines is reached.
     Fetched,
-    ScanLimit,
+    Limit(Limit),
     Interrupted,
 }
 
@@ -539,6 +603,8 @@ struct Scan<'a> {
     /// Output lines produced so far, group separators included.
     lines: usize,
     read: u64,
+    /// When the time of the search is up.
+    until: Instant,
     /// A context group was shown, so the next one starts with a `--` separator.
     separator_due: bool,
     unreadable: Unreadable,
@@ -553,7 +619,7 @@ impl Scan<'_> {
             // The lines of a text file count its first block; a binary file has no lines.
             let n = block.len() as u64;
             if n > MAX_SCAN_BYTES - self.read {
-                return Ok(Some(Halt::ScanLimit));
+                return Ok(Some(Halt::Limit(Limit::Bytes)));
             }
             self.read += n;
             return Ok(None);
@@ -572,7 +638,7 @@ impl Scan<'_> {
                 break;
             }
             if n > left {
-                return Ok(Some(Halt::ScanLimit));
+                return Ok(Some(Halt::Limit(Limit::Bytes)));
             }
             let piece = |read: u64| read / PIECE as u64;
             let due = piece(self.read) != piece(self.read + n);
@@ -580,6 +646,9 @@ impl Scan<'_> {
             number += 1;
             if due && self.interrupt.is_interrupted() {
                 return Ok(Some(Halt::Interrupted));
+            }
+            if due && Instant::now() >= self.until {
+                return Ok(Some(Halt::Limit(Limit::Time)));
             }
             let line = String::from_utf8_lossy(&bytes);
             let line = line.strip_suffix('\n').unwrap_or(&line);
@@ -893,8 +962,8 @@ mod tests {
     use regex_lite::Regex;
 
     use super::{
-        BLOCK, Found, Halt, Hit, Interrupt, MAX_SCAN_BYTES, Mode, Path, Request, Scan, Unreadable,
-        may_match_long,
+        BLOCK, Found, Halt, Hit, Instant, Interrupt, Limit, MAX_SCAN_BYTES, MAX_SCAN_TIME, Mode,
+        Path, Request, Scan, Unreadable, may_match_long,
     };
 
     #[test]
@@ -936,6 +1005,7 @@ mod tests {
             out: Found::default(),
             lines: 0,
             read: 0,
+            until: Instant::now() + MAX_SCAN_TIME,
             separator_due: false,
             unreadable: Unreadable::default(),
         };
@@ -944,7 +1014,7 @@ mod tests {
         scan.read = MAX_SCAN_BYTES - 1;
         let halt = scan.file(&path, "a.bin").unwrap();
         fs::remove_file(&path).unwrap();
-        assert!(matches!(halt, Some(Halt::ScanLimit)), "{halt:?}");
+        assert!(matches!(halt, Some(Halt::Limit(Limit::Bytes))), "{halt:?}");
         assert_eq!(scan.read, MAX_SCAN_BYTES - 1);
     }
 
