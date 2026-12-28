@@ -17,6 +17,7 @@ use std::fmt::Write as _;
 
 use serde_json::{Map, Value, json};
 
+use crate::journal::search::EVENT_PREFIX;
 use crate::night::spend::{WEIGHT_PER_TOKEN, weight};
 use crate::sort;
 use crate::zone;
@@ -69,6 +70,10 @@ const REMEMBER_EN: [&str; 6] = [
 ];
 /// The `who` of a message the owner wrote.
 const OWNER_ROLES: [&str; 3] = ["user", "owner", "me"];
+/// The `who` of a background event of the owner's session.
+const EVENT: &str = "event";
+/// The `who` of messages whose facts are the agent's.
+const AGENT_ROLES: [&str; 2] = ["assistant", EVENT];
 /// The `who` of service records of a dialogue.
 const SERVICE_ROLES: [&str; 6] = [
     "tool",
@@ -424,7 +429,24 @@ pub fn asks_to_remember(text: &str) -> bool {
             .any(|m| text.contains(m))
 }
 
-/// Whether the owner wrote a message of `who`.
+/// The author of an entry of the archive by its `who` and its `text`, of which the head is enough:
+/// `event` for a background event, stored under that name or as a message of the owner, else `who`.
+#[must_use]
+pub fn author<'a>(who: Option<&'a str>, text: &str) -> Option<&'a str> {
+    if owner_role(who) && text.starts_with(EVENT_PREFIX) {
+        Some(EVENT)
+    } else {
+        who
+    }
+}
+
+/// Whether a fact of a message of the author `who` is the agent's: the assistant's or an event's.
+#[must_use]
+pub fn agent_role(who: &str) -> bool {
+    AGENT_ROLES.contains(&who.to_ascii_lowercase().as_str())
+}
+
+/// Whether the owner wrote a message of the author `who`; of an entry, ask about its [`author`].
 #[must_use]
 pub fn owner_role(who: Option<&str>) -> bool {
     who.is_some_and(|w| OWNER_ROLES.contains(&w.to_ascii_lowercase().as_str()))
@@ -468,7 +490,8 @@ pub const WHEN: [&str; 7] = [
 pub struct ChatLine {
     /// The message's own time (Unix time), `None` when the line gives none that reads.
     pub at: Option<f64>,
-    /// The author as `text` names them, an owner's line marked; empty when the line names none.
+    /// `assistant` for a line of that role, else the author as `text` names them, an owner's line
+    /// marked; empty when the line names none.
     pub who: String,
     /// `who: text`, after the time as the line writes it when that does not read.
     pub text: String,
@@ -501,6 +524,9 @@ pub fn chat_line(line: &str) -> Option<ChatLine> {
         let _ = write!(out, "{} ", when.chars().take(16).collect::<String>());
     }
     let _ = write!(out, "{who}: {}", text.trim());
+    if let Some(role) = pick(&["role"]).filter(|role| role.eq_ignore_ascii_case("assistant")) {
+        who = role;
+    }
     Some(ChatLine { at, who, text: out })
 }
 

@@ -28,7 +28,7 @@ const MAX_WINDOW: i64 = 20;
 const DISCOVER_SCAN_LIMIT: u32 = 300;
 /// Messages on each side of a discovery hit.
 const HIT_WINDOW: usize = 5;
-/// User and assistant messages at each end of a full discovery result.
+/// Messages of the owner, the assistant and events at each end of a full discovery result.
 const BOOKEND: usize = 3;
 const MESSAGE_CHARS: usize = 4_000;
 /// Further matches of a fully hydrated discovery result besides its best one (ADR-0179).
@@ -75,7 +75,7 @@ const DESCRIPTION: &str = concat!(
     "       - session_id, session_key, when\n",
     "       - snippet: FTS5-highlighted match excerpt\n",
     "       - detail: `full` or `compact`\n",
-    "       - bookend_start/bookend_end: the first/last 3 user+assistant messages ",
+    "       - bookend_start/bookend_end: the first/last 3 user+assistant+event messages ",
     "for full results; empty lists for compact results\n",
     "       - messages: ±5 messages around the FTS5 match for full results; only ",
     "the flagged anchor message for compact results. A long matched message is cut ",
@@ -186,7 +186,7 @@ impl SessionSearch {
                 .map(py_strip)
                 .filter(|r| !r.is_empty())
                 .collect(),
-            None => vec!["user", "assistant"],
+            None => vec!["user", "assistant", "event"],
         };
         let sort = match text("sort").map(str::to_lowercase).as_deref() {
             Some("newest") => Sort::Newest,
@@ -399,7 +399,7 @@ impl super::Tool for SessionSearch {
                         "default",
                         5.into()
                     ),
-                    "role_filter": text_arg("Optional. Comma-separated roles to include. Discovery defaults to 'user,assistant' (tool output is usually noise). Pass 'user,assistant,tool' to include tool output (debugging tool behaviour) or 'tool' to search tool output only."),
+                    "role_filter": text_arg("Optional. Comma-separated roles to include. Discovery defaults to 'user,assistant,event' (tool output is usually noise). 'user' is what the user wrote, 'event' an internal background event such as a task's result. Pass 'user,assistant,event,tool' to include tool output (debugging tool behaviour) or 'tool' to search tool output only."),
                     "since": text_arg("Discovery shape only. Earliest time of a match: RFC 3339 or YYYY-MM-DD, UTC."),
                     "until": text_arg("Discovery shape only. Latest time of a match: RFC 3339 or YYYY-MM-DD (the whole day), UTC.")
                 }),
@@ -522,7 +522,7 @@ fn read(journal: &Journal, session_id: &str) -> Output {
 }
 
 /// One discovery result for `hit`: its session and the window around it, with bookends,
-/// every user and assistant message of the window and up to [`OTHER_MATCHES`] of the further
+/// every message of the window but tool and system ones and up to [`OTHER_MATCHES`] of the further
 /// hits `more` of its session outside the window when `full`, only the hit otherwise; the
 /// matched messages cut around the query `terms`.
 fn result(
@@ -537,7 +537,11 @@ fn result(
         .window
         .iter()
         .filter(|m| {
-            m.n == hit.n || (full && matches!(m.role, MessageRole::User | MessageRole::Assistant))
+            let talk = matches!(
+                m.role,
+                MessageRole::User | MessageRole::Assistant | MessageRole::Event
+            );
+            m.n == hit.n || (full && talk)
         })
         .map(|m| {
             let focus = if m.n == hit.n { terms } else { &[] };
@@ -739,6 +743,7 @@ fn known(journal: &Journal, session: Option<u64>) -> Result<Option<u64>, Error> 
 fn role(name: &str) -> Option<MessageRole> {
     match name {
         "user" => Some(MessageRole::User),
+        "event" => Some(MessageRole::Event),
         "assistant" => Some(MessageRole::Assistant),
         "tool" => Some(MessageRole::Tool),
         "system" => Some(MessageRole::System),
@@ -752,7 +757,7 @@ fn is_compaction_summary(content: &str) -> bool {
     COMPACTION_PREFIXES.iter().any(|p| stripped.starts_with(p))
 }
 
-/// The browse preview of a session's first user message: its head on one line, cut to
+/// The browse preview of the owner's first message of a session: its head on one line, cut to
 /// [`PREVIEW_MAX_CHARS`] characters followed by `...` when longer.
 fn preview(opening: Option<&str>) -> String {
     let head: String = opening

@@ -36,6 +36,7 @@ use crate::night::client::{self, Archive, Garden};
 use crate::night::extract::{
     self, About, CallError, Candidate, Dropped, MAX_FACT_CHARS, Model, Reply, SEED_SYSTEM, Seed,
 };
+use crate::night::inventory;
 use crate::night::judge::{self, JUDGE_SYSTEM, PROMPT_VERSION};
 use crate::night::people;
 use crate::night::render::Message;
@@ -2000,10 +2001,10 @@ pub fn seed_proposal(
 }
 
 /// The proposal of `candidate` from the archive line `message`, with its item as the evidence
-/// (ADR-0055 section 6): the agent's when the fact is `retold` or an assistant wrote the line, else
-/// raw material. The garden dates a proposal without times by its clock, so a fact of a message
-/// without a time counts as observed when it starts, and one without a start of its own is dropped
-/// rather than given a date no source names. `assistant` is the entity of
+/// (ADR-0055 section 6): the agent's when the fact is `retold` or the line is the assistant's or an
+/// event's, else raw material. The garden dates a proposal without times by its clock, so a fact of
+/// a message without a time counts as observed when it starts, and one without a start of its own
+/// is dropped rather than given a date no source names. `assistant` is the entity of
 /// [`Settings::assistant_entity`].
 ///
 /// # Errors
@@ -2016,7 +2017,7 @@ pub fn history_proposal(
     assistant: &str,
 ) -> Result<ProposeRequest, Screened> {
     let mut request = proposal(candidate, format!("archive:{}", message.id), assistant)?;
-    let agent = retold || message.who.eq_ignore_ascii_case("assistant");
+    let agent = retold || inventory::agent_role(&message.who);
     request.source_kind = Some(if agent {
         SourceKind::Agent
     } else {

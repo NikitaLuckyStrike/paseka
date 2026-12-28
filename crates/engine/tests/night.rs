@@ -36,8 +36,9 @@
 //! about that person, held ones and rewritten seedbed records among them, and with no other fact;
 //! and those ids told of the people the garden knows already, from chats earlier nights did, each
 //! with a fact from its own chat, once, and none in doubt; and the source of a fact by who wrote
-//! its line, in a session and in a chat export, what that source does to a person's held facts and
-//! card, and the source of the assistant's conclusion recorded in turns of the owner.
+//! its line, an event among them, in a session and in a chat export, what that source does to a
+//! person's held facts and card, and the source of the assistant's conclusion recorded in turns of
+//! the owner.
 
 #![allow(missing_docs, clippy::unwrap_used)]
 
@@ -53,7 +54,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use fake_archive::{confirmed_answer, entry, of_kind};
+use fake_archive::{confirmed_answer, entry, event_text, of_kind};
 use fake_gateway::{
     Answer, FakeGateway, Request, STREAM_HEAD, Scratch, chunk, json_bytes, line, route, stop, text,
     usage_of,
@@ -2255,6 +2256,65 @@ fn a_fact_of_the_owners_line_confirming_the_assistant_is_raw() {
     assert_eq!(state.proposed[0].source_ref, format!("archive:{:064x}", 3));
 }
 
+/// The first group of the queue file of `rig`.
+fn first_group(rig: &Rig) -> Value {
+    let file = std::fs::read(rig.dir.path("night").join("queue.json")).unwrap();
+    let queue: Value = serde_json::from_slice(&file).unwrap();
+    queue["groups"][0].clone()
+}
+
+/// The archive holds an event as the owner's message or under its own name; beside the owner's
+/// message it is read as part of the conversation.
+#[test]
+fn a_fact_of_an_event_is_the_agents_and_an_event_asks_for_nothing_as_the_owner() {
+    let town = |n: u32| {
+        let said = format!("Please remember that Ada Example lives in Town {n}.");
+        event_text(&said)
+    };
+    let events = vec![
+        entry(1, "s-1/m-1", "user", 1_700_000_001.0, &town(1)),
+        entry(2, "s-1/m-2", "event", 1_700_000_002.0, &town(2)),
+    ];
+    let candidates = [
+        ada("Ada Example lives in Town 1.", Some(1)),
+        ada("Ada Example lives in Town 2.", Some(2)),
+        ada("Ada Example likes tea.", Some(3)),
+    ];
+    let night = |entries: Vec<c10::Listed>, candidates: &[Value]| {
+        let answer = json!({"summary": "Ada's town.", "candidates": candidates}).to_string();
+        let rig = Rig::new(vec![turn(&answer, 500, 80)], entries);
+        let (stop, _, _) = rig.run(&rig.settings(), &[Stage::History], None);
+        assert_eq!(stop, Stop::Done);
+        let kinds: Vec<_> = rig
+            .state
+            .lock()
+            .unwrap()
+            .proposed
+            .iter()
+            .map(|p| p.source_kind)
+            .collect();
+        (rig, kinds)
+    };
+    let agent = Some(c7::SourceKind::Agent);
+
+    let (rig, kinds) = night(events.clone(), &candidates[..2]);
+    assert_eq!(kinds, [agent; 2]);
+    let group = first_group(&rig);
+    assert_eq!(group["remember"], false, "{group}");
+    assert_eq!(group["owner_share"], 0.0, "{group}");
+    let prompt = prompts(&rig).concat();
+    for line in ["[1] 2023-11-14 22:13", "[2] 2023-11-14 22:13"] {
+        let shown = format!("{line} event: [INTERNAL BACKGROUND EVENT");
+        assert!(prompt.contains(&shown), "{prompt}");
+    }
+
+    let asked = "Please remember that Ada Example likes tea.";
+    let message = entry(3, "s-1/m-3", "user", 1_700_000_003.0, asked);
+    let (rig, kinds) = night([events, vec![message]].concat(), &candidates);
+    assert_eq!(kinds, [agent, agent, Some(c7::SourceKind::Raw)]);
+    assert_eq!(first_group(&rig)["remember"], true);
+}
+
 /// A model answering the judge of stage d with `duplicate` of each new fact's first hint, the
 /// label calls with a label for every group of the call, and stages a and c with `history(prompt)`;
 /// each turn reports `input` input tokens and 50 output tokens.
@@ -2842,6 +2902,17 @@ fn a_fact_of_a_chat_export_is_the_agents_on_a_line_of_the_assistant_and_raw_on_t
                      [2] 2023-02-12 10:00 Bo (owner): Ada likes tea\n";
         assert!(prompt.contains(shown), "{prompt}");
     }
+}
+
+#[test]
+fn a_fact_of_an_export_line_with_a_name_and_the_role_assistant_is_the_agents() {
+    let line = r#"{"d":"2023-02-11T09:30:00","from":"Robin","role":"assistant","t":"Ada works at Cafe Moss"}"#;
+    let candidates = [ada("Ada Example works at Cafe Moss.", Some(1))];
+    let (proposed, _, prompt) = night_of_a_file("chats/7/2023-02.jsonl", line, &candidates);
+    let kinds: Vec<_> = proposed.iter().map(|p| p.source_kind).collect();
+    assert_eq!(kinds, [Some(c7::SourceKind::Agent)]);
+    let shown = "[1] 2023-02-11 09:30 Robin: Ada works at Cafe Moss\n";
+    assert!(prompt.contains(shown), "{prompt}");
 }
 
 /// A line without a time in a file whose name is no period: a fact that names its own start is
@@ -5692,6 +5763,23 @@ fn a_session_that_failed_in_a_closed_window_of_the_walk_is_sent_from_that_window
             "{failed}"
         );
     }
+}
+
+#[test]
+fn an_event_the_walk_sent_as_the_owners_message_is_not_sent_again() {
+    let at = 1_700_000_000.0;
+    let entries = fake_archive::entries(
+        "chats",
+        vec![
+            said(1, "family/1", at, &event_text("The boiler check is done.")),
+            said(2, "family/2", at, "I live in Town 1."),
+        ],
+    );
+    let (rig, settings) = queue_rig(&entries);
+    walked(&rig, &[("chats", 2, json!([]))]);
+    let (stop, _, _) = rig.run(&settings, &[Stage::History], None);
+    assert_eq!(stop, Stop::Done);
+    assert_eq!(rig.turns(), 0);
 }
 
 /// Four messages of 8,000 characters fill a part, so the session `bo` has three, and the night

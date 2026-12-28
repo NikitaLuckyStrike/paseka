@@ -1,11 +1,14 @@
 //! The `session_search` tool through the registry on synthetic journals: its four shapes, the
-//! current session's live and archived messages, forgotten messages, clamps and bounds.
+//! current session's live and archived messages, forgotten messages, the role of an event, clamps
+//! and bounds.
 
 #![allow(missing_docs, clippy::unwrap_used)]
 
+mod fake_archive;
 mod fake_gateway;
 mod journal_turns;
 
+use fake_archive::event_text;
 use fake_gateway::Scratch;
 use journal_turns::{append_turn, text};
 use paseka_engine::journal::marks::Target;
@@ -94,6 +97,14 @@ fn ids(messages: &Value) -> Vec<u64> {
         .unwrap()
         .iter()
         .map(|m| m["id"].as_u64().unwrap())
+        .collect()
+}
+
+fn roles(messages: &Value) -> Vec<&str> {
+    let messages = messages.as_array().unwrap();
+    messages
+        .iter()
+        .map(|m| m["role"].as_str().unwrap())
         .collect()
 }
 
@@ -703,5 +714,52 @@ fn scroll_without_a_session_id_opens_the_anchor_in_its_own_session() {
     assert_eq!(
         h.error(json!({"around_message_id": 99})),
         "around_message_id 99 not found"
+    );
+}
+
+#[test]
+fn an_event_has_a_role_of_its_own_and_the_owners_first_message_opens_the_session() {
+    let mut h = History::new();
+    let house = h.session("house");
+    let event = event_text("The boiler check found a worn valve.");
+    for (prompt, reply, at) in [
+        (event.as_str(), "Noted.", AT),
+        ("Is the valve under warranty?", "Until May.", AT + 10),
+        ("And the pump?", "Also.", AT + 20),
+        ("And the pipes?", "They are new.", AT + 30),
+        ("Order a gasket.", "Ordered.", AT + 40),
+    ] {
+        h.turn(house, prompt, reply, at);
+    }
+    let best = |query: &str, filter: Option<&str>| {
+        let mut input = json!({"query": query});
+        if let Some(filter) = filter {
+            input["role_filter"] = filter.into();
+        }
+        h.ok(input)["results"][0].clone()
+    };
+    let hit = |query: &str, filter: Option<&str>| {
+        let top = best(query, filter);
+        let role = top["matched_role"].as_str().map(str::to_owned);
+        role.zip(top["match_message_id"].as_u64())
+    };
+    let (event_hit, owner_hit) = (Some(("event".to_owned(), 1)), Some(("user".to_owned(), 3)));
+
+    assert_eq!(hit("boiler", None), event_hit);
+    assert_eq!(hit("warranty", None), owner_hit);
+    assert_eq!(hit("valve", Some("user")), owner_hit);
+    assert_eq!(hit("valve", Some("event")), event_hit);
+    assert_eq!(hit("boiler", Some("user")), None);
+    assert_eq!(hit("warranty", Some("event")), None);
+
+    let window = &best("boiler", None)["messages"];
+    assert_eq!(roles(window)[..3], ["event", "assistant", "user"]);
+    let start = &best("gasket", None)["bookend_start"];
+    assert_eq!(ids(start), [1, 2, 3]);
+    assert_eq!(roles(start), ["event", "assistant", "user"]);
+    let listed = h.ok(json!({}));
+    assert_eq!(
+        listed["results"][0]["preview"],
+        "Is the valve under warranty?"
     );
 }

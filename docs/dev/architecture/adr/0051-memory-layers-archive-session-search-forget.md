@@ -107,7 +107,7 @@ Item. An item is the original bytes of one record of one source and its metadata
 | `id` | Lowercase hex SHA-256 of the original bytes; the dedup key. |
 | `source` | The putter: `dialogue` for the C8 dialogue (section 3), a connector's manifest name for d9; `^[a-z][a-z0-9_-]{0,63}$`. |
 | `external_id` | The source's id of the record, at most 512 bytes. |
-| `who` | Author as the source names it (the C4G role for the dialogue); optional. |
+| `who` | Author as the source names it (the role of section 4 for the dialogue, `event` for a background event; an event pulled by a release without that role stays `user`, and its reader tells it by its text); optional. |
 | `at` | Unix time of the original record; optional, absent when the source has none. |
 | `kind` | Media type of the original bytes (`application/vnd.ulei.c4g-message+json` for the dialogue). |
 | `text` | The extracted text for FTS5, given by the putter; the archive parses no format. |
@@ -274,6 +274,13 @@ Rejected:
   functions here.
 - A contentless table: no `snippet()` (section 2).
 
+Role. The index stores the role of the message, `user` for the input of any turn. Every read of
+the index, `session_search` and `raw_sessions` alike, takes it from one SQL expression
+(`journal::search::ROLE`): `event` for a stored `user` whose content begins with `[INTERNAL
+BACKGROUND EVENT`, else the stored role. `event` is never written, so an engine that does not know
+it still reads the journal, and events stored by any release have it without a migration. A message
+of the owner that begins with that header counts as an event: it loses rank and never gains it.
+
 The tool. `session_search` in the engine with the reference's name, four shapes and parameters
 (`query`, `limit`, `sort`, `detail`, `session_id`, `around_message_id`, `window`, `role_filter`),
 its defaults, clamps, per-message bounds, `snippet(..., '>>>', '<<<', '...', 40)` and its rule
@@ -281,6 +288,7 @@ that the current session's live rows are skipped while its archived rows are fou
 
 | Reference | Engine | Why |
 |---|---|---|
+| Roles `user`, `assistant`, `tool`, `system`; `role_filter` defaults to user and assistant | also `event`, in the default filter, the windows and the bookends; `user` finds the owner's messages only, and a session's preview is the owner's first one | The result of a card is found by default and is never read as the owner's words. |
 | No time filter | optional `since` and `until` (RFC 3339 or `YYYY-MM-DD`, UTC) in the discovery shape | d4 scope 1: filters by time. |
 | `session_id` without an anchor reads the session and ignores `query` | `session_id` with `query` is a discovery inside that session; without `query` it reads | d4 scope 1: a filter by session. |
 | `profile` and the `@session:<profile>/<id>` link | not ported | One journal; the channel renders no link. |

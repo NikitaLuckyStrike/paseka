@@ -1,12 +1,13 @@
 //! The C10 `sources` and `list` of a fake archive over one shared store of entries, and the
-//! builders of its entries, for the engine's tests. A test crate uses it with
-//! `mod fake_gateway; mod fake_archive;` and adds the archive's other methods it needs.
+//! builders of its entries and of the text of an event, for the engine's tests. A test crate uses
+//! it with `mod fake_gateway; mod fake_archive;` and adds the archive's other methods it needs.
 
 #![allow(dead_code, reason = "each test crate uses its own part of the fake")]
 
 use std::sync::{Arc, Mutex};
 
 use paseka_engine::images::base64;
+use paseka_engine::serve::EVENT_RESULT;
 use paseka_engine::wire::c10;
 use serde_json::json;
 
@@ -78,11 +79,24 @@ pub(crate) fn serve(fake: &FakeGateway, entries: &Entries) {
                 .filter(|(source, e)| list.source == *source && e.seq > after)
                 .map(|(_, e)| e)
                 .collect();
-            let page: Vec<&c10::Listed> = rest.iter().take(limit).copied().collect();
+            let page: Vec<c10::Listed> = rest.iter().take(limit).map(|e| cut(e, &list)).collect();
             let answer = json!({"entries": page, "more": rest.len() > limit});
             json_bytes(200, &serde_json::to_vec(&answer).unwrap())
         }),
     );
+}
+
+/// `entry` as a page of `list` carries it: the head of its text `text_chars` asks for, the whole
+/// text without it, and the text's length for `lengths`.
+fn cut(entry: &c10::Listed, list: &c10::ListRequest) -> c10::Listed {
+    let len = entry.text.chars().count();
+    let most = list.text_chars.map_or(len, |n| usize::try_from(n).unwrap());
+    c10::Listed {
+        text: entry.text.chars().take(most).collect(),
+        text_truncated: (len > most).then_some(true),
+        text_len: (list.lengths == Some(true)).then_some(len as u64),
+        ..entry.clone()
+    }
 }
 
 /// Answers C10 `read` on `fake` with a range of the text of `originals` stored as the item of its
@@ -178,6 +192,13 @@ pub(crate) fn stored(
         put_at,
         ..entry(seq, external_id, who, put_at - 1.0, text)
     }
+}
+
+/// The input of an event's turn: the engine's own text of a background result that says `said`.
+pub(crate) fn event_text(said: &str) -> String {
+    let data = json!({"kind": "background_result", "event_id": "hive:h_00000007:done",
+        "outcome": "completed", "source_text": said});
+    format!("{EVENT_RESULT}{data}")
 }
 
 /// A session of three messages: a question of the owner, the assistant's `answer` and the owner's

@@ -61,6 +61,10 @@ bounds what a night reads and changes nothing else. The template of a new instal
    files, binary media types, texts without characters and mail of notification addresses are
    screened, each counted by its reason. An entry without `who` is a service record only when it
    is a chat message; a document, a mail and a calendar event without one are kept.
+   An entry's author is told by its `who` and its text: a background event of the owner's session,
+   stored as `event` or, by an earlier release, as `user` with the event header (ADR-0051 section
+   4), is `event`. It is read as part of its conversation under that name, counts nothing to the
+   owner's share and cannot ask to remember.
 3. **Labels.** The model sees each group with kept text once, as a card of its key, size, the
    owner's share, its span and three short samples, forty groups a call, the likeliest first,
    within 12% of the extraction budget: what the group is, its kind, and four marks from 0 to
@@ -98,7 +102,8 @@ bounds what a night reads and changes nothing else. The template of a new instal
    The prompt `QUEUE_SYSTEM` adds two marks to ADR-0078's candidates: `about: moment`, a passing state, screened before the
    garden like `assistant`, and `retold`, a fact from a retelling, proposed with `source_kind`
    `agent`; so is every fact of a group the label calls a retelling. A fact of a line whose author
-   (`who`, or the one a line of a chat export names) is `assistant` is proposed as `agent` too,
+   (`who`, or the one a line of a chat export names, its role `assistant` before its name) is
+   `assistant` or `event` is proposed as `agent` too,
    without counting as retold or meeting the stricter `matters` of section 8; for what the owner
    confirmed the prompt asks for the owner's confirming line, whose fact stays `raw`.
 6. **The rest is a queue.** The run writes `queue.json` (every group by rank with its counts,

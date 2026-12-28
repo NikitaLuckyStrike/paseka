@@ -13,6 +13,7 @@ use serde_json::{Map, Value};
 use super::{Kind, Row};
 use crate::agent::think;
 use crate::images;
+use crate::journal::search::EVENT_PREFIX;
 use crate::tools::redact::{Flags, Redactor};
 use crate::tools::{
     char_byte, is_py_space, last_chars, py_str, py_strip, re, repr, squeeze, thousands, truthy,
@@ -56,8 +57,6 @@ const AUTO_FOCUS_TURN_MAX_CHARS: usize = 260;
 const AUTO_FOCUS_MAX_CHARS: usize = 700;
 const ACTIVE_TASK_MAX_CHARS: usize = 1400;
 
-/// Opens a hive event, a background event the core delivers as a user message.
-pub(super) const HIVE_EVENT_PREFIX: &str = "[INTERNAL BACKGROUND EVENT";
 /// Characters of a hive event's source text its stub keeps.
 const EVENT_STUB_SOURCE_CHARS: usize = 160;
 /// Words the summarizer's narrative of one compaction may take.
@@ -868,7 +867,7 @@ pub(super) fn static_fallback_summary(
 
 /// Whether `text` is a hive event.
 pub(super) fn is_hive_event(text: &str) -> bool {
-    lstrip(text).starts_with(HIVE_EVENT_PREFIX)
+    lstrip(text).starts_with(EVENT_PREFIX)
 }
 
 /// The pointer a stub of message `n` ends with.
@@ -901,7 +900,7 @@ pub(super) fn event_stub(text: &str, n: u64) -> String {
     let source = field("source_text").unwrap_or_else(|| {
         text.lines()
             .map(py_strip)
-            .find(|l| !l.is_empty() && !l.starts_with(HIVE_EVENT_PREFIX))
+            .find(|l| !l.is_empty() && !l.starts_with(EVENT_PREFIX))
             .unwrap_or_default()
             .to_owned()
     });
