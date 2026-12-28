@@ -6,8 +6,9 @@ name: Hive mutants
 # Job `summary` prints one summary of all shards, where an entry of hive-py/mutants-equivalent.toml
 # explains a missed mutant. A missed mutant fails nothing; a shard whose unmutated suite fails, or that
 # tests no mutant, does. Weekly over every module, by hand over the named modules or functions, and on a pull
-# request that changes the run itself over one small module. Path-filtered, so not a required check, and no
-# part of `assurance.yml`, whose skipped jobs would refuse a release.
+# request that changes the run itself over one small module; a pull request by Dependabot skips every job.
+# Path-filtered, so not a required check, and no part of `assurance.yml`, whose skipped jobs would refuse a
+# release.
 
 on:
   schedule:
@@ -39,6 +40,8 @@ env:
 
 jobs:
   plan:
+    # Dependabot's bumps of the actions here start no run; a skipped plan skips the other jobs.
+    if: github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
