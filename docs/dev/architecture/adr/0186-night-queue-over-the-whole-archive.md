@@ -97,7 +97,10 @@ bounds what a night reads and changes nothing else. The template of a new instal
    present; the report counts those in `ended`.
    The prompt `QUEUE_SYSTEM` adds two marks to ADR-0078's candidates: `about: moment`, a passing state, screened before the
    garden like `assistant`, and `retold`, a fact from a retelling, proposed with `source_kind`
-   `agent`; so is every fact of a group the label calls a retelling.
+   `agent`; so is every fact of a group the label calls a retelling. A fact of a line whose `who` is
+   `assistant` is proposed as `agent` too, without counting as retold or meeting the stricter
+   `matters` of section 8; for what the owner confirmed the prompt asks for the owner's confirming
+   line, whose fact stays `raw`.
 6. **The rest is a queue.** The run writes `queue.json` (every group by rank with its counts,
    label, score, quota and spend), `queue-units.tsv` (every unit left, in the order a later night
    takes it), `entries.tsv` (what became of every entry: sent, partial, pending, failed or its

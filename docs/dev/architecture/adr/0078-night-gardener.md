@@ -86,7 +86,8 @@ is cut at `night.message_chars` (default 3,000) because many user messages of an
 long injected prompts, and the lines of a call are numbered `[1]`, `[2]` and so on. One model call
 per unit, or per pack of small units (ADR-0186 section 7). The answer holds the candidates, each
 naming the number of the message that states it, and a short summary. Each candidate is proposed
-with `source_kind` `raw` (`agent` for a retold one, ADR-0186 section 5), `source_ref`
+with `source_kind` `raw` (`agent` for a retold one or one of an assistant's line, ADR-0186
+section 5), `source_ref`
 `archive:<id>` of that message's item and `observed_at` its `at` (ADR-0055 section 6), and the
 seeded records are handed to `seedbed_done` at once without candidates, so the edge decides them
 the same night and stage a never sends them to the model again. The summary goes to the forest with

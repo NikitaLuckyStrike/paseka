@@ -179,3 +179,20 @@ pub(crate) fn stored(
         ..entry(seq, external_id, who, put_at - 1.0, text)
     }
 }
+
+/// A session of three messages: a question of the owner, the assistant's `answer` and the owner's
+/// confirmation of it.
+pub(crate) fn confirmed_answer(answer: &str) -> Vec<c10::Listed> {
+    [
+        ("user", "What do you make of it?"),
+        ("assistant", answer),
+        ("user", "Yes, that is right."),
+    ]
+    .into_iter()
+    .zip(1u32..)
+    .map(|((who, text), n)| {
+        let at = f64::from(1_700_000_000 + n);
+        entry(u64::from(n), &format!("s-1/m-{n}"), who, at, text)
+    })
+    .collect()
+}

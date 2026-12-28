@@ -20,7 +20,7 @@ use paseka_engine::tools::{
     Context, GardenAnswer, GardenPropose, GardenReview, GardenSearch, Interrupt, Output, Registry,
 };
 use paseka_engine::wire::c7;
-use real_garden::Garden;
+use real_garden::{Garden, owner_turn_call};
 use serde_json::{Value, json};
 
 fn fact(text: &str) -> c7::Fact {
@@ -250,45 +250,72 @@ impl GardenSearchProbe {
     }
 }
 
+/// The candidate is the owner's only when the assistant says that the owner stated it, and only in
+/// the owner's own turn.
 #[test]
-fn garden_propose_seeds_the_candidate_as_the_owner_in_an_owner_turn_and_as_the_agent_otherwise() {
+fn garden_propose_sends_as_the_owners_only_what_the_owner_said_in_their_own_turn() {
     let fake = garden_answering(
         "POST /v1/propose",
         200,
         &json!({"proposal_id": "seed:7", "status": "seeded"}),
     );
-    let input = json!({
-        "fact": " Anna's birthday is on 3 May. ",
-        "entity": "Anna",
-        "source_ref": "owner message"
-    });
-
-    let owner = ok(&call(
-        &fake,
-        Origin::TopLevelOwner,
-        "garden_propose",
-        input.clone(),
-    ));
-    let other = ok(&call(&fake, Origin::Other, "garden_propose", input));
-
-    let seeded = json!({
-        "success": true,
-        "status": "seeded",
-        "ref": "seed:7",
-        "note": "recorded in the seedbed as an unprocessed record; the garden's night review \
-                 checks it against what the garden holds and decides"
-    });
-    assert_eq!(owner, seeded);
-    assert_eq!(other, seeded);
-    let sent = |kind: &str| {
+    let (owner_turn, other_turn) = (Origin::TopLevelOwner, Origin::Other);
+    let cases = [
+        (owner_turn, Some("owner"), "owner"),
+        (owner_turn, Some("assistant"), "agent"),
+        (owner_turn, None, "agent"),
+        (other_turn, Some("owner"), "agent"),
+        (other_turn, Some("assistant"), "agent"),
+        (other_turn, None, "agent"),
+    ];
+    for (origin, author, _) in cases {
+        let mut input = json!({
+            "fact": " Anna's birthday is on 3 May. ",
+            "entity": "Anna",
+            "source_ref": "owner message"
+        });
+        if let Some(author) = author {
+            input["author"] = author.into();
+        }
+        assert_eq!(
+            ok(&call(&fake, origin, "garden_propose", input)),
+            json!({
+                "success": true,
+                "status": "seeded",
+                "ref": "seed:7",
+                "note": "recorded in the seedbed as an unprocessed record; the garden's night \
+                         review checks it against what the garden holds and decides"
+            })
+        );
+    }
+    let sent = cases.map(|(_, _, kind)| {
         json!({
             "fact": "Anna's birthday is on 3 May.",
             "entity": "Anna",
             "source_ref": "owner message",
             "source_kind": kind
         })
-    };
-    assert_eq!(bodies(&fake), [sent("owner"), sent("agent")]);
+    });
+    assert_eq!(bodies(&fake), sent);
+}
+
+#[test]
+fn garden_propose_refuses_an_unknown_author_before_any_call() {
+    let fake = FakeGateway::start(vec![]);
+    for origin in [Origin::TopLevelOwner, Origin::Other] {
+        let input = json!({
+            "fact": "Anna's birthday is on 3 May.",
+            "entity": "Anna",
+            "source_ref": "owner message",
+            "author": "Anna"
+        });
+        let refused = error(&call(&fake, origin, "garden_propose", input));
+        assert!(
+            refused.contains("author must be owner or assistant"),
+            "{refused}"
+        );
+    }
+    assert_eq!(bodies(&fake), [] as [Value; 0]);
 }
 
 /// A busy garden writes the record and answers after the client's 5 s, as once seen live (the
@@ -679,42 +706,22 @@ fn the_text_of_a_proposed_fact_reaches_garden_search_and_the_recall_in_the_real_
     // default's corpus scale.
     let _daemon = Garden::start(&store, "[garden.api]\npointer_min_lexical = 0\n\n");
     let client = garden::Client::new(store.path("garden.sock"));
-    let proposed = |input: Value| {
-        let mut registry = Registry::new();
-        registry
-            .register(Box::new(GardenPropose::new(
-                client.clone(),
-                Origin::TopLevelOwner,
-            )))
-            .unwrap();
-        registry
-            .register(Box::new(GardenSearch::new(client.clone())))
-            .unwrap();
-        let (name, input) = match input {
-            Value::Object(mut map) => {
-                let name = map.remove("tool").unwrap();
-                (name.as_str().unwrap().to_owned(), map)
-            }
-            _ => unreachable!(),
-        };
-        let interrupt = Interrupt::new();
-        ok(&registry.execute(
-            &name,
-            &input,
-            Context {
-                cwd: &store.0,
-                interrupt: &interrupt,
-            },
-        ))
-    };
 
-    let seeded = proposed(json!({
-        "tool": "garden_propose",
-        "fact": "Zorbalina keeps the lantern in the greenhouse.",
-        "entity": "Zorbalina",
-        "source_ref": "owner message"
-    }));
-    let found = proposed(json!({"tool": "garden_search", "q": "Zorbalina lantern greenhouse"}));
+    let seeded = owner_turn_call(
+        &store,
+        "garden_propose",
+        json!({
+            "fact": "Zorbalina keeps the lantern in the greenhouse.",
+            "entity": "Zorbalina",
+            "source_ref": "owner message",
+            "author": "owner"
+        }),
+    );
+    let found = owner_turn_call(
+        &store,
+        "garden_search",
+        json!({"q": "Zorbalina lantern greenhouse"}),
+    );
     let context = recall(&client, "Where does Zorbalina keep the lantern greenhouse?").unwrap();
 
     assert_eq!(seeded["status"], "seeded");

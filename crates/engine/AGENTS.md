@@ -29,7 +29,9 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   `list: merges` C7 `merge_review`, the entities the garden merged; it never reports them
   unasked; with `list: questions` C7 `card_question`, with `list: people` C7 `who_question`) and
   `garden_answer` (by `question` C7 `card_answer`, by `people` C7 `who_answer`, by `undo` C7
-  `who_undo`; the owner's own turns only). `tests/garden.rs` runs them on the fake and once on a real `paseka-garden serve`.
+  `who_undo`; the owner's own turns only). The source of a proposed fact follows who stated it:
+  `garden_propose` sends `owner` only for `author` `owner` in a top-level owner turn, else `agent`
+  (ADR-0077 section 4). `tests/garden.rs` runs them on the fake and once on a real `paseka-garden serve`.
 - The one test of a real gateway is `tests/qb_contract.rs`: qb's binary at the pin, on fake vendors,
   ignored in the ordinary run and run by the CI job `qb-contract` (ADR-0038 section 6).
 - MCP servers are reached only on loopback over the `gateway.rs` reader (ADR-0015, ADR-0026);
@@ -119,7 +121,9 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   the file's later date never reaches the model, and both extraction prompts keep the subject of a
   clause (ADR-0161). Every candidate carries `about`; one about the assistant's own operation or an
   outsider is dropped before `propose` and counted, and one about the owner is proposed on entity
-  `owner` as a person (ADR-0078 section 3).
+  `owner` as a person (ADR-0078 section 3). `stages::history_proposal` alone decides the source of a
+  fact of stage c: `agent` for a retold one or one of a line whose `who` is `assistant`, else `raw`;
+  only a retold one counts in `retold` and meets the stricter `matters`.
   A call of stages a, c and g starts only under the run's budget (`night/budget.rs`, ADR-0078 section
   6): `night.max_usd` when set, else `night.weekly_share` of the weekly limit of the route's
   subscriptions (`src/weekly_limit.rs`, its last estimates in `weekly-limits.json` of

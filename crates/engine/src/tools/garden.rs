@@ -38,9 +38,10 @@ const PROPOSE_DESCRIPTION: &str = "Propose a fact for the garden when the owner 
     unprocessed record; the garden's night review checks it against what the garden holds and \
     decides. One self-contained fact per call, about one entity, naming who or what it is \
     about and its date when there is one, with source_ref saying where it comes from (for \
-    example the message). Phone numbers, e-mail and street addresses are ordinary \
-    facts: propose them as text. Never put a password, token or card number into a fact: say \
-    only that the secret exists and where it is kept.";
+    example the message) and author saying who stated it: owner for what the owner said \
+    themself, assistant for your own conclusion or guess. Phone numbers, e-mail and street \
+    addresses are ordinary facts: propose them as text. Never put a password, token or card \
+    number into a fact: say only that the secret exists and where it is kept.";
 
 /// `garden_search` over the garden of `garden`.
 pub struct GardenSearch {
@@ -122,7 +123,7 @@ impl super::Tool for GardenSearch {
 }
 
 /// `garden_propose` of one turn over the garden of `garden`; the candidate's source is the
-/// owner in a top-level owner turn and the agent in any other.
+/// owner only for `author` `owner` in a top-level owner turn, else the agent.
 pub struct GardenPropose {
     garden: garden::Client,
     origin: Origin,
@@ -142,10 +143,10 @@ impl GardenPropose {
             }
             Ok(value.to_owned())
         };
-        let source_kind = if self.origin == Origin::TopLevelOwner {
-            c7::SourceKind::Owner
-        } else {
-            c7::SourceKind::Agent
+        let source_kind = match args.opt_str("author")? {
+            Some("owner") if self.origin == Origin::TopLevelOwner => c7::SourceKind::Owner,
+            None | Some("owner" | "assistant") => c7::SourceKind::Agent,
+            Some(_) => return Err("author must be owner or assistant".into()),
         };
         let request = c7::ProposeRequest {
             fact: text("fact")?,
@@ -226,6 +227,11 @@ impl super::Tool for GardenPropose {
                     "source_ref": {
                         "type": "string",
                         "description": "Where the fact comes from: the owner's message, a document, a URL."
+                    },
+                    "author": {
+                        "type": "string",
+                        "enum": ["owner", "assistant"],
+                        "description": "Who stated the fact: owner only when the owner said it themself, assistant for your own conclusion or guess (default: assistant)."
                     }
                 }),
                 &["fact", "entity", "source_ref"],

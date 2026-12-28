@@ -43,7 +43,7 @@ use crate::night::spend::estimate_tokens;
 use crate::night::state::{Cursor, Source};
 use crate::wire::c4g::StopReason;
 use crate::wire::c7::{
-    EntityKind, PersonIdentifier, ProposalStatus, ProposeRequest, SeedbedDoneItem, SourceKind,
+    EntityKind, PersonIdentifier, ProposalStatus, ProposeRequest, SeedbedDoneItem,
 };
 use crate::wire::c10::{ForestLink, ForestPutRequest, ListRequest, Listed, Producer, ReadRequest};
 use crate::zone;
@@ -955,7 +955,7 @@ impl Night<'_> {
         retold: bool,
     ) -> Option<ProposeRequest> {
         let assistant = &self.settings.assistant_entity;
-        let proposal = history_proposal(candidate, &message.id, message.observed(), assistant)
+        let proposal = history_proposal(candidate, message, retold, assistant)
             .and_then(|request| weigh(candidate, retold, self.settings.min_matters, request));
         let mut request = self.totals.screen(proposal)?;
         request.identifiers = job.identifiers(candidate, &request);
@@ -994,10 +994,7 @@ impl Night<'_> {
             let Some(mut request) = self.request(job, candidate, message, retold) else {
                 continue;
             };
-            if retold {
-                request.source_kind = Some(SourceKind::Agent);
-                self.totals.retold += 1;
-            }
+            self.totals.retold += u64::from(retold);
             self.totals.age_owner(candidate, &mut request, stated, now);
             let requests = if candidate.about == About::Person {
                 let topic = candidate.topic.unwrap_or("other");
