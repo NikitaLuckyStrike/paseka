@@ -4,7 +4,8 @@ Status: accepted
 Date: 2026-12-01
 Affects: crates/core, crates/engine, crates/api, plugins/nutrition, plugins/activity, contract:C12, contract:C1
 Amended by: the amendments of 2026-12-01 and 2026-12-06 below; among them "no tone of its own"
-replaces what sections 4, 5, 6, 8 and 10 say about a tone.
+replaces what sections 4, 5, 6, 8 and 10 say about a tone. ADR-0203 ("Core goals in the channel",
+item 8: the morning summary carries the owner's plans for the day).
 Relates to: ADR-0126 (product plugins; section 6 promised quiet hours as a core setting),
 ADR-0129 (C12 and the host, its amendment of 2026-11-30: schedules as hive series), ADR-0139
 (the core's settings and the one evening summary), ADR-0141 (the activity plugin; this record
@@ -581,4 +582,5 @@ repeated in that day's morning summary, nor a morning summary's line in a reply 
    goal by its `why`. The evening summary of ADR-0139, `summary_time` and the lone message of
    section 8 do not change. A published summary is a used offer of the day with its items: it
    counts toward N and M, moves each goal it carried on as a used reply offer does, and
-   `goals_context` leaves those goals out for the rest of the day.
+   `goals_context` leaves those goals out for the rest of the day. Since ADR-0203 it also carries the
+   `plan` the user named for that day, which is enough for it with no goal due.

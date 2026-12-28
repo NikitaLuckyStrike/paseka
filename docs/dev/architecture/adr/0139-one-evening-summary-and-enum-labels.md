@@ -4,7 +4,8 @@ Status: accepted
 Date: 2026-11-30
 Affects: crates/core, crates/api, plugins/nutrition, contract:C1, contract:C12
 Amended by: ADR-0177 (section 2: the block is a `[[schedule]]` with `evening = true`, not a table
-`[evening]`), ADR-0143 (the core has quiet hours, used for goal nudges).
+`[evening]`), ADR-0143 (the core has quiet hours, used for goal nudges), ADR-0203 (sections 3 and 4:
+the setting `summary_style`; with `assistant` the assistant writes the summary from the day).
 Relates to: ADR-0126 (product plugins, nutrition's evening summary), ADR-0129 (C12 and the host;
 its amendment of 2026-11-30 makes each `[[schedule]]` a hive reminder series), ADR-0130 (paseka-api and the web client), ADR-0036
 (the owner inbox's delivery into the session), ADR-0101 and ADR-0102 (policies of their own per

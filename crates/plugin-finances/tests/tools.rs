@@ -1316,6 +1316,27 @@ fn the_evening_writes_nothing_and_an_empty_day_still_has_its_line() {
     assert_eq!(first, "Expenses: 37 EUR");
 }
 
+#[test]
+fn the_evening_names_the_expenses_only_while_none_is_logged() {
+    let store = Store::with_lang("evening-no-records", ContextLang::En);
+    let unlogged = || {
+        let response = store.call("finances_evening", json!({}));
+        response.events.as_deref().unwrap()[0].payload["no_records"].clone()
+    };
+    assert_eq!(unlogged(), json!(["Expenses"]));
+    store.ok(
+        "finances_log",
+        json!({"words": "got 20", "kind": "income", "amount": "20", "currency": "EUR",
+               "category": "other income"}),
+    );
+    assert_eq!(unlogged(), json!(["Expenses"]), "an income is no expense");
+    store.ok(
+        "finances_log",
+        json!({"words": "taxi 37", "amount": "37", "currency": "EUR", "category": "transport"}),
+    );
+    assert_eq!(unlogged(), json!([]));
+}
+
 /// An expense of `amount` EUR in `category`, logged at the local `at`.
 fn spent(at: &str, amount: &str, category: &str) -> Value {
     json!({"words": format!("{category} {amount}"), "amount": amount, "currency": "EUR",

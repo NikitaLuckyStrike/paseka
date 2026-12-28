@@ -121,7 +121,11 @@ with its text; it goes as it is. Unclaimed, the hive sends the text by itself.
 The evening summary is the core's, one a day (ADR-0139): at its time you get one
 `evening_summary` event whose blocks hold this plugin's line of the day, the `text` of
 `nutrition_evening` (energy and protein against that day's targets). Send it as its policy says,
-keeping its numbers; do not call `nutrition_day` for it and never send a second summary.
+keeping its numbers, and never send a second summary. The short summary needs no `nutrition_day`.
+In the one you write yourself (`style` `assistant`) `no_records` names the numbers no logged meal
+stands behind: they are unknown, not zero. There you may read `nutrition_day` to see which meals are
+logged, and ask about a missing one as the policy says. Log the answer for the summary's `day`; a
+dish you guessed is logged only after the owner confirms it.
 
 ## Goal nudges
 
