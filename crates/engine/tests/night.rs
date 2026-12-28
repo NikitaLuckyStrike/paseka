@@ -36,7 +36,8 @@
 //! about that person, held ones and rewritten seedbed records among them, and with no other fact;
 //! and those ids told of the people the garden knows already, from chats earlier nights did, each
 //! with a fact from its own chat, once, and none in doubt; and the source of a fact by who wrote
-//! its line, and of the assistant's conclusion recorded in turns of the owner.
+//! its line, in a session and in a chat export, what that source does to a person's held facts and
+//! card, and the source of the assistant's conclusion recorded in turns of the owner.
 
 #![allow(missing_docs, clippy::unwrap_used)]
 
@@ -2814,6 +2815,35 @@ fn a_fact_of_a_chat_export_is_dated_by_its_line_and_never_by_the_file() {
     assert_eq!((totals.screened_undated, totals.ended), (0, 1));
 }
 
+/// Both shapes of a chat export name the author of each line; the prompt shows it once, as the
+/// line writes it.
+#[test]
+fn a_fact_of_a_chat_export_is_the_agents_on_a_line_of_the_assistant_and_raw_on_the_owners() {
+    let objects = concat!(
+        r#"{"d":"2023-02-11T09:30:00","from":"assistant","t":"Ada works at Cafe Moss"}"#,
+        "\n",
+        r#"{"d":"2023-02-12T10:00:00","from":"Bo","me":true,"t":"Ada likes tea"}"#,
+    );
+    let lines = "2023-02-11 09:30 assistant: Ada works at Cafe Moss\n\
+                 2023-02-12 10:00 Bo (owner): Ada likes tea";
+    let candidates = [
+        ada("Ada Example works at Cafe Moss.", Some(1)),
+        ada("Ada Example likes tea.", Some(2)),
+    ];
+    for export in [objects, lines] {
+        let (proposed, _, prompt) = night_of_a_file("chats/7/2023-02.jsonl", export, &candidates);
+        let kinds: Vec<_> = proposed.iter().map(|p| p.source_kind).collect();
+        assert_eq!(
+            kinds,
+            [Some(c7::SourceKind::Agent), Some(c7::SourceKind::Raw)],
+            "{export}"
+        );
+        let shown = "[1] 2023-02-11 09:30 assistant: Ada works at Cafe Moss\n\
+                     [2] 2023-02-12 10:00 Bo (owner): Ada likes tea\n";
+        assert!(prompt.contains(shown), "{prompt}");
+    }
+}
+
 /// A line without a time in a file whose name is no period: a fact that names its own start is
 /// observed then, any other is dropped, since the garden would date it today.
 #[test]
@@ -2944,6 +2974,63 @@ fn a_person_gets_a_card_when_close_or_when_enough_facts_gathered() {
     assert_eq!(people["di example"]["why"], "facts");
     assert_eq!(people["di example"]["proposed"]["relation"], 2);
     assert_eq!(people["di example"]["proposed"]["preference"], 1);
+}
+
+/// The owner's statement takes the place of the assistant's in the ledger, and a later repeat by
+/// the assistant does not take it back.
+#[test]
+fn a_held_fact_of_the_assistant_gives_way_to_the_owners_statement_of_it() {
+    let candidates = [
+        ada("Ada Example works at Cafe Moss.", Some(2)),
+        ada("Ada Example works at Cafe Moss now.", Some(3)),
+        ada("Ada Example still works at Cafe Moss.", Some(2)),
+        ada("Ada Example studied in Town 1.", Some(3)),
+    ];
+    let answer = json!({"summary": "Ada's work.", "candidates": candidates}).to_string();
+    let entries = confirmed_answer("Ada Example works at Cafe Moss.");
+    let rig = Rig::new(vec![turn(&answer, 500, 80)], entries);
+    let mut settings = rig.settings();
+    settings.person_min_facts = 2;
+    let (stop, totals, _) = rig.run(&settings, &[Stage::History], None);
+    assert_eq!(stop, Stop::Done);
+    assert_eq!((totals.people_held, totals.people_released), (4, 2));
+    let state = rig.state.lock().unwrap();
+    let proposed: Vec<_> = state
+        .proposed
+        .iter()
+        .map(|p| (p.fact.as_str(), p.source_kind))
+        .collect();
+    let raw = Some(c7::SourceKind::Raw);
+    assert_eq!(
+        proposed,
+        [
+            ("Ada Example works at Cafe Moss now.", raw),
+            ("Ada Example studied in Town 1.", raw)
+        ]
+    );
+}
+
+#[test]
+fn a_close_person_gets_a_card_at_once_from_the_owners_line_and_not_from_the_assistants() {
+    let close = |entity: &str, message: u32| {
+        let mut fact = ada(&format!("{entity} is the owner's cousin."), Some(message));
+        fact["entity"] = entity.into();
+        fact["matters"] = 3.into();
+        fact["close"] = true.into();
+        fact
+    };
+    let candidates = [close("Ada Example", 2), close("Cy Example", 3)];
+    let answer = json!({"summary": "Cousins.", "candidates": candidates}).to_string();
+    let entries = confirmed_answer("Ada Example and Cy Example are your cousins.");
+    let rig = Rig::new(vec![turn(&answer, 500, 80)], entries);
+    let mut settings = rig.settings();
+    settings.person_min_facts = 3;
+    let (stop, totals, _) = rig.run(&settings, &[Stage::History], None);
+    assert_eq!(stop, Stop::Done);
+    assert_eq!((totals.people_cards, totals.people_held), (1, 1));
+    let state = rig.state.lock().unwrap();
+    let carded: Vec<_> = state.proposed.iter().map(|p| p.entity.as_deref()).collect();
+    assert_eq!(carded, [Some("Cy Example")]);
 }
 
 /// Seconds from an old statement of a changing state to the end the night gives it.

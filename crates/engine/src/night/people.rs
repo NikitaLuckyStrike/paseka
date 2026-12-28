@@ -2,10 +2,10 @@
 //! person a card in the garden only when a fact plainly shows the person matters to the owner or
 //! when enough facts about the person gathered; until then their facts wait here, in
 //! `people.json` of the state directory, without a card, and every run counts them again at its
-//! end. A person's held facts are kept once by their words, so a retelling of the same fact
-//! does not count twice, unless their identifiers differ: one name may be two people. An old
-//! statement of a changing state is dated into the past here: a person's by [`age`], the owner's by
-//! [`age_owner`].
+//! end. A person's held facts are kept once by their words, from the source that ranks highest, so
+//! a retelling of the same fact does not count twice, unless their identifiers differ: one name may
+//! be two people. An old statement of a changing state is dated into the past here: a person's by
+//! [`age`], the owner's by [`age_owner`].
 
 use std::collections::BTreeMap;
 use std::io;
@@ -15,7 +15,7 @@ use paseka_lasting::{Nature, STALE_SECONDS, nature};
 use serde_json::{Map, Value, json};
 
 use crate::night::extract::{About, Candidate};
-use crate::wire::c7::ProposeRequest;
+use crate::wire::c7::{ProposeRequest, SourceKind};
 
 /// The ledger's file in the state directory.
 pub const FILE: &str = "people.json";
@@ -75,7 +75,7 @@ pub enum Admitted {
     /// Held until the person gets a card.
     Held,
     /// The person's held facts already state it in nearly the same words with the same
-    /// identifiers.
+    /// identifiers, from a source of the same or a higher rank.
     Repeated,
 }
 
@@ -113,6 +113,17 @@ fn overlap(a: &std::collections::BTreeSet<String>, b: &std::collections::BTreeSe
         0.0
     } else {
         both as f64 / either as f64
+    }
+}
+
+/// The rank of the source of `request` in the garden's order, the owner highest; a request
+/// without a source ranks as the agent's.
+fn rank(request: &ProposeRequest) -> u8 {
+    match request.source_kind {
+        Some(SourceKind::Owner) => 3,
+        Some(SourceKind::Raw) => 2,
+        Some(SourceKind::Internet) => 1,
+        Some(SourceKind::Agent) | None => 0,
     }
 }
 
@@ -219,7 +230,8 @@ impl Ledger {
     /// Admits `request`, a fact of type `topic` about the person `name`; `close` when the unit
     /// shows the person matters to the owner. A person with a card takes it at once; a close one
     /// gets a card now and takes their held facts with it; any other waits until
-    /// [`Ledger::release`] finds `least` facts held.
+    /// [`Ledger::release`] finds `least` facts held. A repeat of held facts takes the place of the
+    /// first of them when its source ranks above all of them, else it is dropped.
     pub fn admit(
         &mut self,
         name: &str,
@@ -236,16 +248,25 @@ impl Ledger {
             return Admitted::Propose(vec![request]);
         }
         let said = stems(&request.fact);
-        if person.held.iter().any(|h| {
-            h.request.identifiers == request.identifiers
-                && overlap(&stems(&h.request.fact), &said) >= SAME_STEMS
-        }) {
+        let repeats: Vec<usize> = (0..person.held.len())
+            .filter(|&n| {
+                let held = &person.held[n].request;
+                held.identifiers == request.identifiers
+                    && overlap(&stems(&held.fact), &said) >= SAME_STEMS
+            })
+            .collect();
+        let above = |&n: &usize| rank(&request) > rank(&person.held[n].request);
+        if !repeats.iter().all(above) {
             return Admitted::Repeated;
         }
-        person.held.push(Held {
+        let fact = Held {
             topic: topic.to_owned(),
             request,
-        });
+        };
+        match repeats.first() {
+            Some(&n) => person.held[n] = fact,
+            None => person.held.push(fact),
+        }
         if !close {
             return Admitted::Held;
         }

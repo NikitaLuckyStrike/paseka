@@ -468,6 +468,8 @@ pub const WHEN: [&str; 7] = [
 pub struct ChatLine {
     /// The message's own time (Unix time), `None` when the line gives none that reads.
     pub at: Option<f64>,
+    /// The author as `text` names them, an owner's line marked; empty when the line names none.
+    pub who: String,
     /// `who: text`, after the time as the line writes it when that does not read.
     pub text: String,
 }
@@ -489,19 +491,17 @@ pub fn chat_line(line: &str) -> Option<ChatLine> {
     };
     let text = pick(&["t", "text", "content", "message", "body"])?;
     let when = pick(&WHEN).unwrap_or_default();
-    let who = pick(&["from", "who", "author", "sender", "role"]).unwrap_or_default();
-    let me = map.get("me").and_then(Value::as_bool) == Some(true);
+    let mut who = pick(&["from", "who", "author", "sender", "role"]).unwrap_or_default();
+    if map.get("me").and_then(Value::as_bool) == Some(true) {
+        who.push_str(" (owner)");
+    }
     let at = chat_time(&when);
     let mut out = String::new();
     if at.is_none() && !when.is_empty() {
         let _ = write!(out, "{} ", when.chars().take(16).collect::<String>());
     }
-    out.push_str(&who);
-    if me {
-        out.push_str(" (owner)");
-    }
-    let _ = write!(out, ": {}", text.trim());
-    Some(ChatLine { at, text: out })
+    let _ = write!(out, "{who}: {}", text.trim());
+    Some(ChatLine { at, who, text: out })
 }
 
 /// The Unix time of a chat line's `when`: a date, a date-time (in UTC without an offset, since an
@@ -590,7 +590,8 @@ pub fn compact_chat(text: &str) -> Option<Vec<ChatLine>> {
     if cut {
         let at = kept.first().and_then(|l| l.at);
         let text = lines[0].trim().to_owned();
-        kept.insert(0, ChatLine { at, text });
+        let who = String::new();
+        kept.insert(0, ChatLine { at, who, text });
     }
     Some(kept)
 }
@@ -613,6 +614,7 @@ fn transcript(lines: &[&str]) -> Option<Vec<ChatLine>> {
             }
             (None, None) => out.push(ChatLine {
                 at: lines.iter().find_map(|l| stamped(l)).and_then(|m| m.at),
+                who: String::new(),
                 text: line.trim().to_owned(),
             }),
         }
@@ -636,6 +638,7 @@ fn stamped(line: &str) -> Option<ChatLine> {
     let at = chat_time(&format!("{day}T{clock}"))?;
     Some(ChatLine {
         at: Some(at),
+        who: who.to_owned(),
         text: text.to_owned(),
     })
 }
@@ -1351,13 +1354,18 @@ mod tests {
                     {\"id\":2,\"d\":\"2022-01-11T14:25:00\",\"from\":\"Bob\",\"me\":false,\"t\":[\"see \",{\"type\":\"link\",\"text\":\"you\"}]}\n\
                     {\"id\":3,\"d\":\"2022-01-11T14:26:00\",\"from\":\"Bob\",\"svc\":\"pin\",\"t\":\"x\"}";
         let compact = compact_chat(text).expect("a chat export");
-        let line = |at, text: &str| ChatLine {
+        let line = |at, who: &str, text: &str| ChatLine {
             at: Some(at),
+            who: who.to_owned(),
             text: text.to_owned(),
         };
         let messages = [
-            line(1_641_910_994.0, "Ada (owner): Moving to Sample Town"),
-            line(1_641_911_100.0, "Bob: see you"),
+            line(
+                1_641_910_994.0,
+                "Ada (owner)",
+                "Ada (owner): Moving to Sample Town",
+            ),
+            line(1_641_911_100.0, "Bob", "Bob: see you"),
         ];
         assert_eq!(compact, messages);
         assert_eq!(owner_share_of_export(text), Some(0.5));
@@ -1365,7 +1373,7 @@ mod tests {
         // A part of a long file starts inside a line: the rest of it keeps the time of the next.
         let part = format!("ld place\"}}\n{text}");
         let compact = compact_chat(&part).expect("a part of a chat export");
-        assert_eq!(compact[0], line(1_641_910_994.0, "ld place\"}"));
+        assert_eq!(compact[0], line(1_641_910_994.0, "", "ld place\"}"));
         assert_eq!(compact[1..], messages);
     }
 
@@ -1397,7 +1405,8 @@ mod tests {
         }
         for (when, text) in [(json!("11 Jan"), "11 Jan Bo: hi"), (json!(17), "17 Bo: hi")] {
             let line = read(when).unwrap();
-            assert_eq!((line.at, line.text.as_str()), (None, text));
+            let read = (line.at, line.who.as_str(), line.text.as_str());
+            assert_eq!(read, (None, "Bo", text));
         }
     }
 
@@ -1405,16 +1414,17 @@ mod tests {
     fn a_chat_kept_as_text_is_one_line_per_message() {
         let text = "Chat with Bo, 2 messages\n\n2022-01-11 14:23 Ada:  Moving\nto Sample Town\n\
                     2022-01-11 14:25:00 Bo: see you";
-        let line = |at, text: &str| ChatLine {
+        let line = |at, who: &str, text: &str| ChatLine {
             at: Some(at),
+            who: who.to_owned(),
             text: text.to_owned(),
         };
         assert_eq!(
             compact_chat(text).expect("a transcript"),
             [
-                line(1_641_910_980.0, "Chat with Bo, 2 messages"),
-                line(1_641_910_980.0, "Ada:  Moving\nto Sample Town"),
-                line(1_641_911_100.0, "Bo: see you"),
+                line(1_641_910_980.0, "", "Chat with Bo, 2 messages"),
+                line(1_641_910_980.0, "Ada", "Ada:  Moving\nto Sample Town"),
+                line(1_641_911_100.0, "Bo", "Bo: see you"),
             ]
         );
         for other in [

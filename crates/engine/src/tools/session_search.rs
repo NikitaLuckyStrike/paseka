@@ -10,8 +10,9 @@ use paseka_contracts::generated::c4g;
 use serde_json::{Map, Value, json};
 
 use super::{
-    Args, Context, Output, SESSION_SEARCH, is_py_space, json_array, json_object, json_str,
-    object_schema, py_int, py_json, py_strip, record_id, strip_ansi,
+    Args, Context, Output, SESSION_SEARCH, arg_with, choice_arg, integer_arg, is_py_space,
+    json_array, json_object, json_str, object_schema, py_int, py_json, py_strip, record_id,
+    strip_ansi, text_arg,
 };
 use crate::compress::Superseded;
 use crate::journal::history::{Around, Entry};
@@ -373,51 +374,34 @@ impl super::Tool for SessionSearch {
             description: DESCRIPTION.into(),
             input_schema: object_schema(
                 json!({
-                    "query": {
-                        "type": "string",
-                        "description": "Search query (discovery shape). Keywords, phrases, or boolean expressions to find in past sessions. Omit to browse recent sessions. Ignored when session_id + around_message_id are set (scroll shape)."
-                    },
-                    "limit": {
-                        "type": "integer",
-                        "description": "Discovery shape only. Max sessions to return (default 3, max 10). Bump to 5–10 when the topic likely spans several sessions and you want to pick the right one to scroll into.",
-                        "default": 3
-                    },
-                    "sort": {
-                        "type": "string",
-                        "enum": ["newest", "oldest"],
-                        "description": "Discovery shape only. Temporal bias on top of FTS5 ranking. Omit to keep relevance-only ordering (suitable for exploratory recall \u{2014} \"what do we know about X\"). Set 'newest' for recency-shaped questions (\"where did we leave X\"). Set 'oldest' for origin-shaped questions (\"how did X start\"). Ignored in scroll and browse shapes."
-                    },
-                    "detail": {
-                        "type": "string",
-                        "enum": ["adaptive", "full"],
-                        "description": "Discovery shape only. 'adaptive' (default) fully hydrates the top-ranked result and returns only the exact anchor message for lower-ranked results. 'full' returns bookends and the complete anchored window for every result.",
-                        "default": "adaptive"
-                    },
-                    "session_id": {
-                        "type": "string",
-                        "description": "Scroll shape. Session to read inside. Use the session_id returned from a prior discovery call. Must be paired with around_message_id. With query and no around_message_id, discovery searches only this session."
-                    },
-                    "around_message_id": {
-                        "type": "integer",
-                        "description": "Scroll shape. Message id to center the window on. From a discovery result use match_message_id, or any id seen in a prior window. To scroll forward pass the last window message's id; to scroll backward pass the first."
-                    },
-                    "window": {
-                        "type": "integer",
-                        "description": "Scroll shape only. Messages to return on each side of the anchor (anchor itself always included). Clamped to [1, 20]. Default 5.",
-                        "default": 5
-                    },
-                    "role_filter": {
-                        "type": "string",
-                        "description": "Optional. Comma-separated roles to include. Discovery defaults to 'user,assistant' (tool output is usually noise). Pass 'user,assistant,tool' to include tool output (debugging tool behaviour) or 'tool' to search tool output only."
-                    },
-                    "since": {
-                        "type": "string",
-                        "description": "Discovery shape only. Earliest time of a match: RFC 3339 or YYYY-MM-DD, UTC."
-                    },
-                    "until": {
-                        "type": "string",
-                        "description": "Discovery shape only. Latest time of a match: RFC 3339 or YYYY-MM-DD (the whole day), UTC."
-                    }
+                    "query": text_arg("Search query (discovery shape). Keywords, phrases, or boolean expressions to find in past sessions. Omit to browse recent sessions. Ignored when session_id + around_message_id are set (scroll shape)."),
+                    "limit": arg_with(
+                        integer_arg("Discovery shape only. Max sessions to return (default 3, max 10). Bump to 5–10 when the topic likely spans several sessions and you want to pick the right one to scroll into."),
+                        "default",
+                        3.into()
+                    ),
+                    "sort": choice_arg(
+                        &["newest", "oldest"],
+                        "Discovery shape only. Temporal bias on top of FTS5 ranking. Omit to keep relevance-only ordering (suitable for exploratory recall \u{2014} \"what do we know about X\"). Set 'newest' for recency-shaped questions (\"where did we leave X\"). Set 'oldest' for origin-shaped questions (\"how did X start\"). Ignored in scroll and browse shapes."
+                    ),
+                    "detail": arg_with(
+                        choice_arg(
+                            &["adaptive", "full"],
+                            "Discovery shape only. 'adaptive' (default) fully hydrates the top-ranked result and returns only the exact anchor message for lower-ranked results. 'full' returns bookends and the complete anchored window for every result."
+                        ),
+                        "default",
+                        "adaptive".into()
+                    ),
+                    "session_id": text_arg("Scroll shape. Session to read inside. Use the session_id returned from a prior discovery call. Must be paired with around_message_id. With query and no around_message_id, discovery searches only this session."),
+                    "around_message_id": integer_arg("Scroll shape. Message id to center the window on. From a discovery result use match_message_id, or any id seen in a prior window. To scroll forward pass the last window message's id; to scroll backward pass the first."),
+                    "window": arg_with(
+                        integer_arg("Scroll shape only. Messages to return on each side of the anchor (anchor itself always included). Clamped to [1, 20]. Default 5."),
+                        "default",
+                        5.into()
+                    ),
+                    "role_filter": text_arg("Optional. Comma-separated roles to include. Discovery defaults to 'user,assistant' (tool output is usually noise). Pass 'user,assistant,tool' to include tool output (debugging tool behaviour) or 'tool' to search tool output only."),
+                    "since": text_arg("Discovery shape only. Earliest time of a match: RFC 3339 or YYYY-MM-DD, UTC."),
+                    "until": text_arg("Discovery shape only. Latest time of a match: RFC 3339 or YYYY-MM-DD (the whole day), UTC.")
                 }),
                 &[],
             ),

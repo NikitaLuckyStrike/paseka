@@ -12,6 +12,8 @@ pub struct Message {
     pub id: String,
     /// The author.
     pub who: String,
+    /// Whether `text` itself begins with the author, as a line of a chat export does.
+    pub named: bool,
     /// Unix time of the message, when the source gave one.
     pub at: Option<f64>,
     /// Unix time by which it was written, when it gives none itself: that its document was saved.
