@@ -6,6 +6,11 @@ enum value or operation; a field becoming required; a type or validation keyword
 `else`, `dependentRequired` or `dependentSchemas` added or changed) needs a major bump (minor while `0.x`), an entry
 here and an ADR with `Affects: contract:<id>`. `cargo xtask contracts --base <rev>` enforces it.
 
+## C12 1.5.1
+- Descriptions of `GoalItem.label` and `GoalItem.unit`: their examples are English (`protein`, `g`, `times`),
+  as ADR-0155 keeps Russian out of the schema; a label and a unit are still in the asked language. Description
+  only: no field, value or definition changes.
+
 ## C7 0.38.1
 - Descriptions of `SearchResponse.lexical_only` and `PointersResponse.lexical_only`: an answer is also lexical only
   when the embedder helper refused the one query, not only while the dense side is down. Description only: no field,
