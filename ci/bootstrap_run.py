@@ -42,6 +42,8 @@ script and a copy ``*.sh`` running ``--uninstall`` run themselves, an idempotent
 ``--release-dir``, a changed bot name and ``--lang ru`` rewriting only ``paseka.toml`` beside its
 backup, and its sha256 in ``bootstrap.sha256``, and restarting the engine only after a fake
 engine's owner session stops running its turn,
+in another HOME a run cut by SIGHUP in that wait, and one whose ``enable --now`` fails, each followed
+by a run that reloads the user manager and restarts every enabled service and by one that changes nothing,
 a rerun without ``--lang`` under an English ``LANG`` taking the stored ``ru`` without a terminal
 and offering it at the language prompt on a pseudo-terminal, both changing nothing, a stored
 language ``de`` named in one line and replaced by ``ru`` of a Russian ``LANG`` without a terminal,
@@ -228,6 +230,7 @@ import pwd
 import re
 import select
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -510,13 +513,15 @@ class Run:
         self.log = work / "systemctl.log"
         systemctl = self.tools / "systemctl"
         # With SYSTEMCTL_HIVE set, each call also logs where that link (hive/current) points then.
+        # A call that starts with SYSTEMCTL_FAIL fails.
         systemctl.write_text(
             '#!/bin/sh\n'
             'if [ -n "${SYSTEMCTL_HIVE:-}" ]; then\n'
             '  printf \'%s at %s\\n\' "$*" "$(readlink "$SYSTEMCTL_HIVE")" >> "$SYSTEMCTL_LOG"\n'
             'else\n'
             '  printf \'%s\\n\' "$*" >> "$SYSTEMCTL_LOG"\n'
-            'fi\n', encoding="utf-8")
+            'fi\n'
+            'case "$*" in "${SYSTEMCTL_FAIL:-never}"*) exit 1 ;; esac\n', encoding="utf-8")
         systemctl.chmod(0o755)
         # No claude either: profile full runs Claude Code's installer when none is there.
         self.path = path_without(work / "path", (*BACKUP_TOOLS, "claude"), os.environ["PATH"])
@@ -1571,6 +1576,82 @@ def run(release: Path, work: Path) -> bool:
                 f"after {waited[0]!r} and "
                 f"{ended[0]!r}")
 
+    def resumed() -> str:
+        """A run whose ssh connection drops while it waits for the owner's turn, and one whose
+        ``enable --now`` fails, each leave bootstrap.pending: the same command again restarts every
+        enabled service, though the files are as they should be, and the run after it nothing."""
+        other = work / "home-resumed"
+        other.mkdir()
+        conf = other / ".config/paseka"
+        pending, record = conf / "bootstrap.pending", conf / "bootstrap.record"
+        args = ("--release-dir", str(release), "--profile", "minimal", *answers)
+        ok(bootstrap(other, args))
+        if pending.exists():
+            raise Failure(f"a finished install leaves {pending}")
+
+        def again_after(what: str, args: tuple[str, ...], want: list[str]) -> None:
+            if not pending.exists():
+                raise Failure(f"{what} leaves no {pending}")
+            calls = len(bootstrap.calls())
+            done = bootstrap(other, args)
+            ok(done)
+            if new_calls(calls) != want or "nothing changed" in done.stdout or pending.exists():
+                raise Failure(f"the run after {what} called {new_calls(calls)}, want {want}; "
+                              f"{pending.name} left: {pending.exists()}; {done.stdout[-800:]}")
+            before, calls = snapshot(other), len(bootstrap.calls())
+            done = bootstrap(other, args)
+            ok(done)
+            if new_calls(calls) or "nothing changed" not in done.stdout or changed(before, snapshot(other)):
+                raise Failure(f"the second run after {what} called {new_calls(calls)}: {done.stdout[-800:]}")
+
+        c6 = bootstrap.runtime / "paseka/c6.sock"
+        c6.parent.mkdir(exist_ok=True)
+        engine = BusyEngine(c6, f"agent:main:telegram:dm:{OWNER}", busy=1000)
+        dropped = (*args, "--bot-name", "Dropped")
+        calls = len(bootstrap.calls())
+        with tempfile.TemporaryFile() as out:
+            running = subprocess.Popen(["sh", str(SCRIPT), *dropped], stdin=subprocess.DEVNULL, cwd=ROOT,
+                                       env=bootstrap.environ(other, None), stdout=out,
+                                       stderr=subprocess.STDOUT, start_new_session=True)
+            try:
+                deadline = time.monotonic() + 120
+                while engine.calls == 0 and running.poll() is None and time.monotonic() < deadline:
+                    time.sleep(0.1)
+                waited = engine.calls > 0
+                if running.poll() is None:
+                    os.killpg(running.pid, signal.SIGHUP)
+                status = running.wait(timeout=30)
+            finally:
+                if running.poll() is None:
+                    os.killpg(running.pid, signal.SIGKILL)
+                engine.close()
+                c6.unlink(missing_ok=True)
+            out.seek(0)
+            said = out.read().decode(errors="replace")
+        if not waited or status != 130 or new_calls(calls):
+            raise Failure(f"want exit 130 in the wait for the owner's turn and no systemctl call, got "
+                          f"{status}, {engine.calls} status calls, {new_calls(calls)}: {said[-800:]}")
+        bootstrap.clean()
+        reload, restart = "--user daemon-reload", "--user restart "
+        again_after("a dropped connection", dropped, [reload, restart + " ".join(MINIMAL)])
+
+        # A unit that the release has and the record of the install before it does not.
+        new, others = MINIMAL[-1], [u for u in recorded(other) if u != MINIMAL[-1]]
+        lines = record.read_text(encoding="utf-8").splitlines(keepends=True)
+        record.write_text("".join(x for x in lines if x != f"enabled {new}\n"), encoding="utf-8")
+        failing = (*args, "--bot-name", "Failing")
+        enable = f"--user enable --now {new}"
+        refused(bootstrap(other, failing, env={"SYSTEMCTL_FAIL": "--user enable"}), enable)
+        again_after("a failed enable --now", failing, [reload, enable, restart + " ".join(others)])
+
+        refused(bootstrap(other, (*args, "--bot-name", "Left"), env={"SYSTEMCTL_FAIL": "--user restart"}),
+                "--user restart")
+        ok(bootstrap(other, ("--uninstall",)))
+        if pending.exists():
+            raise Failure(f"--uninstall leaves {pending}")
+        return (f"SIGHUP in the wait for the owner's turn, then a failed {enable!r}: the next run "
+                f"restarts {MINIMAL} and {others}, the one after it nothing; --uninstall removes the marker")
+
     def language_kept() -> str:
         """A rerun without --lang under an English LANG takes the stored ru: without a terminal
         it changes nothing, and on a terminal its language prompt offers ru."""
@@ -2199,6 +2280,7 @@ def run(release: Path, work: Path) -> bool:
             check("bootstrap outside a checkout runs the release's script", released),
             check("bootstrap idempotent", again),
             check("bootstrap changed bot name", renamed),
+            check("bootstrap after an interrupted or failed run", resumed),
             check("bootstrap rerun offers the stored language", language_kept),
             check("bootstrap replaces a stored language other than ru or en", language_unknown),
             check("bootstrap asks the provider on a fresh install", provider_asked),
@@ -3829,6 +3911,69 @@ def run_root(release: Path, work: Path, qb: Path) -> bool:
             raise Failure(f"the rerun changed {diff[:5]}")
         return "a rerun without answers from --release-dir: no file written, no systemctl call, says so"
 
+    def resumed() -> str:
+        """qbd.service of an earlier release, the account out of the group qb-clients, and a drop-in
+        that keeps qbd from starting: the run that replaces the unit fails at qbd's restart. The same
+        command again finds every file as it should be, restarts the account's manager for the group
+        and fails at the engine's restart. The third restarts qbd, the gateway and the system engine
+        all the same, and the manager not again."""
+        uid, _ = account()
+        unit = SYSTEM_DIR / "qbd.service"
+        pending = f"/var/lib/paseka/bootstrap.{ACCOUNT}.pending"
+        args = ("sh", str(SCRIPT), "--user", ACCOUNT, "--release-dir", str(release))
+        now = unit.read_bytes()
+
+        def manager() -> str:
+            shown = sudo("systemctl", "show", "--property=InvocationID", "--value", f"user@{uid}.service")
+            ok(shown)
+            return shown.stdout.strip()
+
+        def fails_at(service: str, call: str, marker: str) -> None:
+            """A run while SERVICE cannot start: it fails at CALL and leaves MARKER in the pending file."""
+            dropin = f"/run/systemd/system/{service}.d/fail.conf"
+            ok(sudo("install", "-D", "-m", "0644", "/dev/stdin", dropin,
+                    stdin=b"[Service]\nExecStartPre=/bin/false\n"))
+            try:
+                failed = sudo(*args)
+            finally:
+                sudo("rm", "-r", "-f", str(Path(dropin).parent))
+                sudo("systemctl", "daemon-reload")
+                sudo("systemctl", "reset-failed", service)
+            if failed.returncode != 1 or call not in failed.stderr:
+                raise Failure(f"want exit 1 at {call!r}, got {failed.returncode}: {failed.stderr!r}")
+            left = sudo("cat", pending)
+            if left.returncode != 0 or left.stdout != marker:
+                raise Failure(f"the run that failed at {call!r} left {left.stdout!r} in {pending}, "
+                              f"want {marker!r}: {left.stderr!r}")
+
+        ok(sudo("systemctl", "start", "qbd.service"))
+        ok(sudo("tee", str(unit), stdin=now + b"# of an earlier release\n"))
+        ok(sudo("gpasswd", "-d", ACCOUNT, QB_GROUP))
+        # A GitHub runner gives every login its own XDG_RUNTIME_DIR: the sockets of this account's
+        # manager then ask the wrong manager and hold its restart up until it times out.
+        ok(sudo("sed", "-i", "/^XDG_RUNTIME_DIR=/d", "/etc/environment"))
+        first = manager()
+        fails_at("qbd.service", "systemctl try-restart qbd.service", "regroup\n")
+        if unit.read_bytes() != now or manager() != first:
+            raise Failure(f"the failed run did not replace {unit} or restarted user@{uid}.service")
+        fails_at("paseka-engine.service", "systemctl restart paseka-qb-proxy.socket paseka-engine.service", "")
+        second = manager()
+        if second == first:
+            raise Failure(f"the run after the failed one did not restart user@{uid}.service")
+        done = sudo(*args)
+        ok(done)
+        if manager() != second:
+            raise Failure(f"the third run restarted user@{uid}.service again: {done.stdout[-1500:]}")
+        for call in ("restarted qbd.service", f"restarted qb-gateway.service of {ACCOUNT}",
+                     "restarted paseka-qb-proxy.socket paseka-engine.service"):
+            if call not in done.stdout:
+                raise Failure(f"the run after the failed one did not say {call!r}: {done.stdout[-1500:]}")
+        if sudo("test", "-e", pending).returncode == 0:
+            raise Failure(f"{pending} is left")
+        found.update(installed_files())
+        return (f"qbd's failed restart leaves {pending}; the next run restarts user@{uid}.service and fails at the "
+                f"engine; the one after it restarts qbd, the gateway and the engine only; then: {again()}")
+
     def uninstall() -> str:
         uid, home = account()
         paths = qb_paths(home)
@@ -4187,6 +4332,7 @@ def run_root(release: Path, work: Path, qb: Path) -> bool:
                 notices.check(system_fold, "a plugin's tool from the sandboxed engine", system_plugin),
                 notices.check(system_fold, "paseka doctor of the system engine", system_doctor),
                 notices.check(system_fold, "idempotent", again),
+                notices.check(system_fold, "a run after one that failed at a restart", resumed),
                 notices.check(system_fold, "uninstall", uninstall),
                 notices.check(system_fold, "uninstall again", uninstall_again),
             ]
