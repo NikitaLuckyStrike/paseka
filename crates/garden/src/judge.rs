@@ -22,6 +22,8 @@ use crate::wire::c7;
 /// a last bucket holds the rest (ADR-0096 section 5).
 pub const LATENCY_BUCKETS: [UnixTime; 5] = [3_600, 21_600, 86_400, 259_200, 604_800];
 
+const DAY: UnixTime = 86_400;
+
 /// A fact waiting for the judge with its hints, as [`waiting`] reads it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Waiting {
@@ -366,9 +368,9 @@ fn precedence(r: c7::ReconcileRelation) -> u8 {
 /// fact over an open-ended earlier one, or for a fact told later over one that was still ahead
 /// (one the rule forbids is recorded as a contradiction); only without either is the first
 /// duplicate, by hint rank, applied, which retracts the new fact in favour of the earlier one,
-/// adds its sources and a proof to it. A supersede or
-/// duplicate of a pair of different visibility ([`Store::same_visibility`]) links the two
-/// instead and is `not_applied` with the note [`LINKED`], a change. A verdict whose hint or new
+/// adds its sources and a proof to it, unless the new fact names a day that was still ahead and
+/// the earlier one names another day. A supersede or duplicate of a pair of different visibility
+/// ([`Store::same_visibility`]) links the two instead and is `not_applied` with the note [`LINKED`], a change. A verdict whose hint or new
 /// fact is no longer current is `stale`, and one another verdict took precedence over
 /// `not_applied`.
 /// Every verdict is a row of `reconcile_judgement`, the fact leaves the queue, and the counters
@@ -595,7 +597,8 @@ enum Rests {
 impl Applied {
     /// Applies verdict `v` on the new `fact` (queued with `candidate`) at `now` after the ones
     /// before it, by the precedence of [`apply`]. Neither of the two is a proof of the other when one
-    /// takes something back.
+    /// takes something back, nor when the new fact names a day that was still ahead and the hint
+    /// another one ([`other_day`]): a merge would lose the new fact's day.
     fn apply(
         &mut self,
         edge: &mut Edge<'_>,
@@ -619,7 +622,8 @@ impl Applied {
         };
         if v.relation == c7::ReconcileRelation::Duplicate
             && (statements::takes_back(edge.store(), fact)?
-                || statements::takes_back(edge.store(), &hint)?)
+                || statements::takes_back(edge.store(), &hint)?
+                || other_day(edge.store(), fact, &hint)?)
         {
             return Ok(Did::of(c7::ReconcileApplied::NotApplied, None));
         }
@@ -717,6 +721,17 @@ fn supersedes(new: &Fact, old: &Fact) -> bool {
 fn began(store: &Store, f: &Fact) -> Result<UnixTime, StoreError> {
     let line = store.lineage(&f.id)?;
     Ok(line.last().map_or(f.valid_from, |first| first.valid_from))
+}
+
+/// Whether `new` names a day that was still ahead when it was told, and `old` names another one: an
+/// event that was moved or happens again. A fact without a day of its own begins when it was told,
+/// or at 00:00 UTC of that day, so `new` loses no day then; `old` names none when it begins at the
+/// moment it was told, and may name one at 00:00 UTC before it.
+fn other_day(store: &Store, new: &Fact, old: &Fact) -> Result<bool, StoreError> {
+    let (a, b) = (began(store, new)?, began(store, old)?);
+    let told = old.provenance.observed_at;
+    let named = b > told || (b < told && b % DAY == 0);
+    Ok(a > new.provenance.observed_at && named && a.div_euclid(DAY) != b.div_euclid(DAY))
 }
 
 /// Whether the statement of `old` [`began`] after `new` does and was still ahead when `new` was
