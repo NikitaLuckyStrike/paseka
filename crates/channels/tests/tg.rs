@@ -1144,6 +1144,30 @@ fn a_photo_with_a_caption_gives_the_caption_then_the_pointer() {
 }
 
 #[test]
+fn the_owners_own_words_go_to_the_engine_beside_the_prompt() {
+    let quoted = json!({
+        "message_id": 3, "date": 1_789_000_000, "text": "Which one?",
+        "chat": { "id": CHAT, "type": "private" }
+    });
+    for (name, extra, own_words) in [
+        (
+            "own-words",
+            json!({ "caption": "this one", "reply_to_message": quoted }),
+            Some(json!("this one")),
+        ),
+        ("no-own-words", json!({ "reply_to_message": quoted }), None),
+    ] {
+        let fake = FakeBotApi::start();
+        let dir = Scratch::new(name);
+        photo_file(&fake, "photo-a", "a.jpg", JPEG);
+        let body = submitted(&fake, &dir, &[photo_update(9, "photo-a", &extra)]);
+        let prompt = body["prompt"].as_str().expect("prompt");
+        assert!(prompt.contains("Which one?"), "{prompt}");
+        assert_eq!(body.get("own_words"), own_words.as_ref(), "{name}");
+    }
+}
+
+#[test]
 fn two_images_of_one_turn_give_two_pointers_and_paths_in_arrival_order() {
     let fake = FakeBotApi::start();
     let dir = Scratch::new("photo-album");

@@ -1443,6 +1443,7 @@ fn event_input(session: &str, prompt: String) -> Input {
             message_id: None,
             received_at: None,
             stt_ms: None,
+            own_words: None,
         },
         sender: Sender::Event,
         background: None,

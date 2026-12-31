@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use super::coalesce::{Coalescer, Timing};
 use super::command::{Command, FeedbackRequest, StashRequest, is_dashboard};
-use super::event::{Event, MessageKind, ReplyContext};
+use super::event::{Event, MessageKind, OwnWords, ReplyContext};
 use super::forward::forward_label;
 use super::media::{
     self, AUDIO_TYPES, Attachment, AttachmentKind, DOCUMENT_TYPES, FetchError, Fetched, FileSource,
@@ -23,8 +23,8 @@ use super::reaction::{
     Author, MessageTexts, ReactionConfig, ReactionRecord, UNSEEN_SHOWN, context_block,
 };
 use super::text::{
-    clean_bot_trigger_text, clean_command_text, custom_emoji_text, message_plain_text,
-    rich_message_text, rich_reply_text, sanitize_display_name,
+    clean_bot_trigger_text, clean_command_text, custom_emoji_text, is_own, message_plain_text,
+    rich_message_text, rich_reply_text, sanitize_display_name, typed_text,
 };
 use super::update::{FileRef, Message, MessageReactionUpdated, Update, UpdateKind};
 use super::words::filled;
@@ -38,7 +38,8 @@ pub const LOCAL_API_MAX_FILE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 pub const DEFAULT_MAX_MEDIA_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_TEXT_INJECT_BYTES: u64 = 100 * 1024;
 /// Most bytes a file's content may bring the waiting text of a chat to in the request to the
-/// engine, whose body is at most 512 KiB; the rest is for later messages, notes and the context.
+/// engine, whose body is at most 512 KiB; the rest is for later messages, notes, the context and
+/// the owner's own words.
 const MAX_TURN_INJECT_BYTES: usize = 384 * 1024;
 
 /// Settings of the ingress.
@@ -255,6 +256,7 @@ impl Ingress {
                     date: 0,
                     kind: MessageKind::Text,
                     text: format!("{}\n\n{block}", self.config.reactions.wake_text),
+                    own_words: None,
                     context: None,
                     attachments: Vec::new(),
                     transcripts: Vec::new(),
@@ -426,6 +428,11 @@ impl Ingress {
                 .unwrap_or(msg.date),
             kind,
             text: message_plain_text(msg),
+            own_words: typed_text(msg)
+                .filter(|_| is_own(msg))
+                .map(OwnWords::Typed)
+                .into_iter()
+                .collect(),
             attachments: Vec::new(),
             inlined: Vec::new(),
             reply: self.reply_context(msg),
@@ -681,6 +688,10 @@ impl Ingress {
             match self.store_av(&file.file_id, prefix, fallback, mime) {
                 Ok(mut attachment) => {
                     attachment.duration_secs = file.duration;
+                    if msg.voice.is_some() && is_own(msg) {
+                        let voice = OwnWords::Voice(attachment.path.clone());
+                        event.own_words.insert(0, voice);
+                    }
                     event.attachments.push(attachment);
                 }
                 Err(e) => Self::surface_failure(&mut event, label, None, &e, out),
