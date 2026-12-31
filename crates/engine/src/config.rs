@@ -841,7 +841,7 @@ pub enum Fault {
 
 impl Fault {
     /// The error of `setting` with this fault.
-    fn of(self, setting: Setting) -> Error {
+    pub(crate) fn of(self, setting: Setting) -> Error {
         match self {
             Self::Missing => Error::Missing(setting),
             Self::Empty => Error::Empty(setting),

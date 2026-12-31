@@ -80,6 +80,9 @@ pub(crate) struct Spec {
     pub(crate) bearer: Option<String>,
     /// Hands out no session id.
     pub(crate) stateless: bool,
+    /// Answers `initialize` and the calls of [`Reply::Json`] and [`Reply::Made`] in the form of
+    /// [`Reply::Stream`], which carries no session id.
+    pub(crate) streams: bool,
 }
 
 impl Spec {
@@ -96,6 +99,7 @@ impl Spec {
             live: None,
             bearer: None,
             stateless: false,
+            streams: false,
         }
     }
 
@@ -379,16 +383,15 @@ fn answer(seen: &Seen, shared: &Shared) -> Option<Vec<u8>> {
         ("HEAD" | "POST", _) if spec.web_page => page(),
         ("POST", "initialize") => match &spec.reject_initialize {
             Some(message) => json_answer(500, &error(&seen.body, message)),
-            None => json_answer(
-                200,
-                &result(
-                    &seen.body,
-                    &json!({
-                        "protocolVersion": "2025-06-18",
-                        "capabilities": spec.capabilities,
-                        "serverInfo": {"name": "fake", "version": "1"}
-                    }),
-                ),
+            None => success(
+                spec,
+                &id,
+                &seen.body,
+                &json!({
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": spec.capabilities,
+                    "serverInfo": {"name": "fake", "version": "1"}
+                }),
             ),
         },
         ("POST", "notifications/initialized") => {
@@ -479,14 +482,14 @@ fn tools_call(seen: &Seen, shared: &Shared, id: &str) -> Option<Vec<u8>> {
             });
             json_answer(200, id, &result(&seen.body, &refused))
         }
-        Some((_, Reply::Json(value))) => json_answer(200, id, &result(&seen.body, value)),
+        Some((_, Reply::Json(value))) => success(spec, id, &seen.body, value),
         Some((_, Reply::Stream(value))) => event_stream(&seen.body, value),
         Some((_, Reply::Stray(value))) => {
             json_answer(200, id, &result(&json!({"id": 9999}), value))
         }
         Some((_, Reply::Made(make))) => {
             let value = make(&seen.body["params"]["arguments"]);
-            json_answer(200, id, &result(&seen.body, &value))
+            success(spec, id, &seen.body, &value)
         }
         Some((_, Reply::Hang)) => return None,
         None => json_answer(
@@ -500,6 +503,15 @@ fn tools_call(seen: &Seen, shared: &Shared, id: &str) -> Option<Vec<u8>> {
         shared.generation.fetch_add(1, Ordering::SeqCst);
     }
     Some(answer)
+}
+
+/// The answer `value` to `request` in session `id`, in the form `spec` chooses.
+fn success(spec: &Spec, id: &str, request: &Value, value: &Value) -> Vec<u8> {
+    if spec.streams {
+        event_stream(request, value)
+    } else {
+        json_answer(200, id, &result(request, value))
+    }
 }
 
 fn parse(request: &Request) -> Seen {

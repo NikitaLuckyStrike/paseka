@@ -1,6 +1,6 @@
 //! A synthetic ummanu server for product owners on `tests/fake_mcp/`: it takes one bearer token,
-//! keeps no session and answers its reading tools with the shapes of ummanu's
-//! `docs/operations/external-po.md` from the [`Board`] a test sets. A test crate uses it with
+//! keeps no session and answers its reading tools as event streams, with the shapes of ummanu's
+//! `docs/operations/external-po.md`, from the [`Board`] a test sets. A test crate uses it with
 //! `mod fake_gateway; mod fake_mcp; mod fake_ummanu;`.
 
 #![allow(dead_code, reason = "each test crate uses its own part of the fake")]
@@ -76,6 +76,7 @@ impl FakeUmmanu {
             capabilities: json!({"tools": {}}),
             bearer: Some(TOKEN.to_owned()),
             stateless: true,
+            streams: true,
             ..Spec::new(listed.to_vec())
         };
         for (name, answer) in tools {

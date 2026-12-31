@@ -9,7 +9,7 @@ use std::time::Duration;
 use paseka_stash::{Store, valid_name};
 use serde_json::{Value, json};
 
-use crate::config::{self, Config, Fault, Setting};
+use crate::config::{self, Config, Fault};
 use crate::mcp::{Connection, Endpoint, Refusal};
 use crate::owner_turn::stash_dir;
 use crate::tools::redact::{mask_credentials, mask_values};
@@ -47,15 +47,14 @@ impl Settings {
         let Some(url) = config.text(config::UMMANU_URL, env)? else {
             return Ok(None);
         };
-        let endpoint = Endpoint::parse(&url).map_err(|rule| invalid(config::UMMANU_URL, rule))?;
+        let endpoint =
+            Endpoint::parse(&url).map_err(|rule| Fault::Invalid(rule).of(config::UMMANU_URL))?;
         let secret = config
             .text(config::UMMANU_SECRET, env)?
             .unwrap_or_else(|| config::DEFAULT_UMMANU_SECRET.to_owned());
         if !valid_name(&secret) {
-            return Err(invalid(
-                config::UMMANU_SECRET,
-                "must be 1 to 64 letters, digits, _, . or -",
-            ));
+            return Err(Fault::Invalid("must be 1 to 64 letters, digits, _, . or -")
+                .of(config::UMMANU_SECRET));
         }
         Ok(Some(Self {
             endpoint,
@@ -178,13 +177,4 @@ fn shown(text: &str, token: &str) -> String {
     let masked = mask_values(text, &[token.to_owned()]).into_owned();
     let line = squeeze(&mask_credentials(&masked).replace(char::is_control, " "));
     line[..char_byte(&line, MAX_SHOWN)].to_owned()
-}
-
-/// The refusal of the value of `setting`, which breaks `rule`.
-fn invalid(setting: Setting, rule: &'static str) -> config::Error {
-    config::Error::Item {
-        key: setting.key.to_owned(),
-        env: setting.env.to_owned(),
-        fault: Fault::Invalid(rule),
-    }
 }
