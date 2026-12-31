@@ -6,6 +6,15 @@ enum value or operation; a field becoming required; a type or validation keyword
 `else`, `dependentRequired` or `dependentSchemas` added or changed) needs a major bump (minor while `0.x`), an entry
 here and an ADR with `Affects: contract:<id>`. `cargo xtask contracts --base <rev>` enforces it.
 
+## C1 1.13.0
+- `Kind` gains `sprint_question` and `sprint_state` (additive, ADR-0204 section 6): a question of ummanu's board
+  that only the owner can settle, and the end or the stall of a sprint. The core's `paseka-inbox sprint-event`
+  publishes both, signed with the producer key of `inbox.root`; id `core:<kind>:<SHA-256>` of the card and its
+  handover event, or of the sprint, its status and `since`. Payloads are JSON objects with `source` `ummanu` and the
+  fields the description of `Kind` lists. The core gives each a policy of its own: a question is asked now and never
+  answered for the owner; a `stopped` or `stalled` sprint is told, a `closed` one only to an owner who asked for it or
+  waits for it. Fixtures `Kind.sprint_question`, `Kind.sprint_state`, `root.sprint_question` and `root.sprint_state`.
+
 ## C9 0.41.0
 - New section `[ummanu]` (additive, ADR-0204): `url`, the loopback `http://` address of ummanu's MCP server for
   external product owners, which turns the integration on, and `secret`, the name of the stash entry with its token,

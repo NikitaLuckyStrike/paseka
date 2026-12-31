@@ -38,6 +38,13 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   C1 clients of `paseka-inbox serve`, the one writer of the store. `unit-failed` (`unit_failed.rs`, ADR-0097
   section 6) publishes through `inbox::publish_event`, the plugin host's publisher, and reads the journal
   through `journalctl` on `PATH` with `doctor::command`; its tests put a fake `journalctl` on `PATH`.
+- `paseka-inbox sprint-event` (`sprint_event.rs`, ADR-0204 section 6) reads `{"kind", "payload"}` on stdin and
+  publishes a C1 `sprint_question` or `sprint_state` as `unit-failed` does, a C1 client too. The core alone makes the
+  id, a SHA-256 of the card and its handover event, or of the sprint, its status and `since`: a caller may hand the same
+  fact over again, and an `id` in the input is refused. Texts are cut to 4,000 characters, references never.
+  `prompt::model_text` gives each kind a policy: ask the owner now and never answer for them, `NO_REPLY` when they
+  asked for silence; tell a `stopped` or `stalled` sprint, a `closed` one only to an owner who asked for it or waits
+  for it, else `NO_REPLY_DONE`.
 - `uncertain` is final for delivery; only C1 `reconcile` (ADR-0099) leaves it, and
   `Inbox::reconcile` changes the row and stores its audit line in table `reconciled` in one
   transaction, and in it settles the event's handoff when that is `uncertain` or `pending`.

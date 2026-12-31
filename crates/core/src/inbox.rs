@@ -744,8 +744,9 @@ fn signed_packet(root: &Path, mut packet: Map<String, Value>) -> Result<Value, E
 
 /// Publishes one C1 event of `kind` with `id` and `payload` to the inbox at `socket`, signed with
 /// the producer key of `root` (the root and the key only read), its `source_ts` the time of the
-/// call; the publisher of the plugin host's events and of `unit_failed`. An id the inbox already
-/// holds (a retry after a lost answer, or the same id with other content) counts as published.
+/// call; the publisher of the plugin host's events, of `unit_failed` and of a sprint's events. An
+/// id the inbox already holds (a retry after a lost answer, or the same id with other content)
+/// counts as published.
 ///
 /// # Errors
 /// One line: the key cannot be read, or the inbox cannot be reached or answers another status.
