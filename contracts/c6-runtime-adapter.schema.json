@@ -623,6 +623,12 @@
           "type": "integer",
           "description": "Milliseconds the speech to text of the message's voice note took; absent without one.",
           "minimum": 0
+        },
+        "own_words": {
+          "type": "string",
+          "description": "The words the owner typed or said in the messages of this turn, verbatim and in order, one line break between two parts: the texts and captions of their own messages and the transcripts of their own voice notes. Never the quoted text of a message replied to, anything of a forwarded message, a label, note or path the channel adds to `prompt`, or the content or name of a file. Absent for a turn without such words, for one the owner did not send, such as a reaction wake-up, and when they are over 20,000 characters.",
+          "minLength": 1,
+          "maxLength": 20000
         }
       },
       "required": [

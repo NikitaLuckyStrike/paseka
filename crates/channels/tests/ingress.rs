@@ -1500,6 +1500,236 @@ fn a_mixed_batch_puts_each_transcript_under_its_own_chunk() {
     assert_eq!(turns[0].transcripts, ["their voice", "my voice"]);
 }
 
+// --- The owner's own words ------------------------------------------------------------------
+
+/// `base` with `patch`, forwarded from Test Person.
+fn forwarded(base: &str, update_id: i64, mut patch: Value) -> Update {
+    patch["forward_origin"] = fixture_json("forward_user")["message"]["forward_origin"].clone();
+    with_message(base, update_id, patch)
+}
+
+/// The own words of the one turn of `updates`, each sent at its time in milliseconds.
+fn own_words_of(h: &mut H, updates: &[(u64, &Update)]) -> Option<String> {
+    let mut turns = turns_of(h, updates);
+    assert_eq!(turns.len(), 1, "{turns:?}");
+    turns.remove(0).own_words
+}
+
+#[test]
+fn typed_words_are_own_words_as_the_owner_typed_them() {
+    let emoji = json!({
+        "text": "@test_bot, ok \u{1f600}",
+        "entities": [{"type": "custom_emoji", "offset": 14, "length": 2, "custom_emoji_id": "53"}],
+    });
+    let turn = H::new().only_turn(&with_message("text", 1, emoji));
+    assert_eq!(
+        turn.text,
+        "ok <tg-emoji emoji-id=\"53\">\u{1f600}</tg-emoji>"
+    );
+    assert_eq!(turn.own_words.as_deref(), Some("@test_bot, ok \u{1f600}"));
+
+    let out = H::new().send(&text_update(1, 1, "/digest today"), ms(0));
+    let [Output::Turn(turn)] = &out[..] else {
+        panic!("{out:?}")
+    };
+    assert_eq!(turn.own_words.as_deref(), Some("/digest today"));
+
+    let rich = json!({"text": null, "rich_message": {"blocks": [
+        {"type": "heading", "text": "Plan"},
+        {"type": "photo"},
+        {"type": "list", "items": [
+            {"has_checkbox": true, "blocks": [{"type": "paragraph", "text": "buy bread"}]}]},
+    ]}});
+    let turn = H::new().only_turn(&with_message("text", 1, rich));
+    assert_eq!(turn.text, "Plan\n[photo]\n[ ] buy bread");
+    assert_eq!(turn.own_words.as_deref(), Some("Plan\nbuy bread"));
+}
+
+#[test]
+fn the_quote_of_a_reply_is_not_in_the_own_words() {
+    let reply = reply_update(1, "yes", 50, "Water the plants?");
+    let words = own_words_of(&mut H::new(), &[(0, &reply)]);
+    assert_eq!(words.as_deref(), Some("yes"));
+
+    let part = json!({
+        "text": "that one", "quote": {"text": "the lawn", "position": 4},
+        "reply_to_message": {"message_id": 51, "date": 1_789_000_000, "text": "Mow the lawn?",
+                             "chat": {"id": 1001, "type": "private"}},
+    });
+    let turn = H::new().only_turn(&with_message("text", 1, part));
+    assert_eq!(turn.text, "[Replying to: \"the lawn\"]\n\nthat one");
+    assert_eq!(turn.own_words.as_deref(), Some("that one"));
+}
+
+#[test]
+fn nothing_the_owner_only_passed_on_is_in_the_own_words() {
+    for (name, update) in [
+        ("text", forwarded("text", 1, json!({"text": "theirs"}))),
+        (
+            "caption",
+            forwarded("photo", 1, json!({"caption": "theirs"})),
+        ),
+        ("voice", forwarded("voice", 1, json!({"caption": "theirs"}))),
+        (
+            "command",
+            forwarded(
+                "text",
+                1,
+                json!({"text": "/theirs",
+                       "entities": [{"type": "bot_command", "offset": 0, "length": 7}]}),
+            ),
+        ),
+        (
+            "legacy forward",
+            with_message(
+                "text",
+                1,
+                json!({"text": "theirs", "forward_date": 1_789_000_000}),
+            ),
+        ),
+        (
+            "origin of an unknown kind",
+            with_message(
+                "text",
+                1,
+                json!({"text": "theirs", "forward_origin": {"type": "new"}}),
+            ),
+        ),
+        (
+            "inline bot",
+            with_message(
+                "text",
+                1,
+                json!({"text": "theirs", "via_bot": {"id": 9, "is_bot": true, "first_name": "B"}}),
+            ),
+        ),
+    ] {
+        assert_eq!(own_words_of(&mut H::new(), &[(0, &update)]), None, "{name}");
+    }
+}
+
+#[test]
+fn a_turn_with_forwarded_and_own_messages_has_the_own_words_of_the_own_ones() {
+    let theirs = forwarded("text", 1, json!({"message_id": 1, "text": "theirs"}));
+    let mine = text_update(2, 2, "what do you think?");
+    let more = text_update(3, 3, "be brief");
+    // Within the text batch, and after it within the quiet window of the turn.
+    for gap in [100, 500] {
+        for order in [
+            [&theirs, &mine, &more],
+            [&mine, &theirs, &more],
+            [&mine, &more, &theirs],
+        ] {
+            let updates = [(0, order[0]), (gap, order[1]), (2 * gap, order[2])];
+            assert_eq!(
+                own_words_of(&mut H::new(), &updates).as_deref(),
+                Some("what do you think?\nbe brief"),
+                "{gap} ms, {order:?}"
+            );
+        }
+    }
+
+    let theirs = forwarded("photo", 1, json!({"message_id": 1, "caption": "theirs"}));
+    let mine = with_message("photo", 2, json!({"message_id": 2, "caption": "mine"}));
+    for (first, second) in [(&theirs, &mine), (&mine, &theirs)] {
+        let words = own_words_of(&mut H::new(), &[(0, first), (100, second)]);
+        assert_eq!(words.as_deref(), Some("mine"));
+    }
+}
+
+#[test]
+fn an_own_voice_note_gives_its_transcript_and_a_forwarded_or_quoted_one_does_not() {
+    let says = |transcripts: &'static [&'static str]| {
+        H::with(Setup {
+            stt: Stt::Sequence(transcripts),
+            ..Setup::default()
+        })
+    };
+    let own = with_message(
+        "voice",
+        2,
+        json!({"message_id": 2, "caption": "from the car"}),
+    );
+    assert_eq!(
+        own_words_of(&mut says(&["buy milk"]), &[(0, &own)]).as_deref(),
+        Some("buy milk\nfrom the car")
+    );
+
+    let first = text_update(1, 1, "what is this?");
+    let theirs = forwarded("voice", 3, json!({"message_id": 3}));
+    let mixed = [(0, &first), (300, &theirs), (600, &own)];
+    assert_eq!(
+        own_words_of(&mut says(&["their voice", "my voice"]), &mixed).as_deref(),
+        Some("what is this?\nmy voice\nfrom the car")
+    );
+
+    let quoting = with_message(
+        "text",
+        2,
+        json!({"message_id": 2, "text": "and that?",
+               "reply_to_message": fixture_json("voice")["message"].clone()}),
+    );
+    let turns = turns_of(
+        &mut says(&["quoted voice"]),
+        &[(0, &first), (100, &quoting)],
+    );
+    let [turn] = &turns[..] else {
+        panic!("{turns:?}")
+    };
+    assert_eq!(turn.transcripts, ["quoted voice"]);
+    assert_eq!(turn.own_words.as_deref(), Some("what is this?\nand that?"));
+
+    let mut unheard = H::with(Setup {
+        stt: Stt::Fails,
+        ..Setup::default()
+    });
+    let voice = fixture("voice");
+    assert_eq!(own_words_of(&mut unheard, &[(0, &voice)]), None);
+}
+
+#[test]
+fn captions_are_own_words_and_the_files_under_them_are_not() {
+    let photo = |n: i64| {
+        let patch = json!({"message_id": n, "media_group_id": "album", "caption": "look"});
+        with_message("photo", n, patch)
+    };
+    let (first, second) = (photo(1), photo(2));
+    let words = own_words_of(&mut H::new(), &[(0, &first), (100, &second)]);
+    assert_eq!(words.as_deref(), Some("look\nlook"));
+
+    let captioned = with_message("document_text", 1, json!({"caption": "sum it up"}));
+    let turn = H::new().only_turn(&captioned);
+    assert!(turn.text.contains("hello world"), "{}", turn.text);
+    assert_eq!(turn.own_words.as_deref(), Some("sum it up"));
+
+    for bare in ["document_text", "sticker", "location"] {
+        let words = own_words_of(&mut H::new(), &[(0, &fixture(bare))]);
+        assert_eq!(words, None, "{bare}");
+    }
+}
+
+#[test]
+fn own_words_over_twenty_thousand_characters_are_left_out_whole() {
+    for (count, kept) in [(20_000, true), (20_001, false)] {
+        let long = "\u{e9}".repeat(count);
+        let turn = H::new().only_turn(&text_update(1, 1, &long));
+        assert_eq!(turn.text, long);
+        assert_eq!(turn.own_words, kept.then_some(long), "{count}");
+    }
+}
+
+#[test]
+fn an_internal_turn_has_no_own_words() {
+    let mut h = H::new();
+    empty(&h.send(&fixture("reaction"), ms(0)));
+    let turns = h.drain();
+    let [turn] = &turns[..] else {
+        panic!("{turns:?}")
+    };
+    assert!(turn.internal);
+    assert_eq!(turn.own_words, None);
+}
+
 // --- Reactions ------------------------------------------------------------------------------
 
 #[test]

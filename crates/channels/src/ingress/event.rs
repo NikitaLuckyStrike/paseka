@@ -40,6 +40,15 @@ pub struct ReplyContext {
     pub text: Option<String>,
 }
 
+/// One part of the owner's own words in a turn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum OwnWords {
+    /// The text or caption of a message, as typed.
+    Typed(String),
+    /// The voice note saved at this path, whose transcript is the part.
+    Voice(PathBuf),
+}
+
 /// One inbound message, normalised.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Event {
@@ -49,6 +58,8 @@ pub(crate) struct Event {
     pub(crate) date: i64,
     pub(crate) kind: MessageKind,
     pub(crate) text: String,
+    /// The owner's own words in arrival order, apart from what else `text` holds.
+    pub(crate) own_words: Vec<OwnWords>,
     pub(crate) attachments: Vec<Attachment>,
     /// The attachments whose content is in `text`.
     pub(crate) inlined: Vec<PathBuf>,
@@ -82,8 +93,9 @@ impl Event {
         matches!((&self.reply, &other.reply), (Some(a), Some(b)) if a != b)
     }
 
-    /// Takes over the files of `next` and, when it has none of its own, its reply.
-    fn take_files_and_reply(&mut self, next: Event) {
+    /// Takes over the files and own words of `next` and, when it has none of its own, its reply.
+    fn take_rest(&mut self, next: Event) {
+        self.own_words.extend(next.own_words);
         self.attachments.extend(next.attachments);
         self.inlined.extend(next.inlined);
         self.reply = self.reply.take().or(next.reply);
@@ -113,7 +125,7 @@ impl Event {
         }
         self.chunks = Some(chunks);
         self.last_chunk_len = next.text.chars().count();
-        self.take_files_and_reply(next);
+        self.take_rest(next);
     }
 
     /// Album and photo-burst batcher: adds the attachments and a new caption.
@@ -121,7 +133,7 @@ impl Event {
         if !next.text.is_empty() {
             self.text = merge_caption(&self.text, &next.text);
         }
-        self.take_files_and_reply(next);
+        self.take_rest(next);
     }
 }
 
@@ -197,6 +209,10 @@ pub(crate) fn merge_coalesced(mut parts: Vec<Event>) -> Event {
         .iter()
         .flat_map(|p| p.inlined.iter().cloned())
         .collect();
+    let own_words = parts
+        .iter()
+        .flat_map(|p| p.own_words.iter().cloned())
+        .collect();
     let last = &parts[parts.len() - 1];
     let (message_id, update_id) = (last.message_id, last.update_id);
     let attachments = parts
@@ -206,6 +222,7 @@ pub(crate) fn merge_coalesced(mut parts: Vec<Event>) -> Event {
     let first = parts.swap_remove(0);
     Event {
         text,
+        own_words,
         kind,
         attachments,
         inlined,
