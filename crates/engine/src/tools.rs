@@ -29,6 +29,7 @@ mod spill;
 mod stash;
 mod terminal;
 mod tracker;
+mod ummanu;
 mod v4a;
 mod view_image;
 mod walk;
@@ -73,6 +74,7 @@ pub use terminal::{
 };
 pub(crate) use terminal::{Running, rejected, strip_ansi};
 use tracker::Shared;
+pub use ummanu::Ummanu;
 pub(crate) use v4a::header_paths;
 pub use view_image::{Shown, ViewImage};
 pub use walk::{MAX_HELD_ENTRIES, MAX_SCAN_ENTRIES, MAX_SCAN_TIME};
@@ -121,6 +123,8 @@ pub const SECRETS_LIST: &str = "secrets_list";
 /// Name of the tool proposing a new text for a prompt of the core, pending until the owner
 /// confirms it (ADR-0138).
 pub const CORE_PROMPT_PROPOSE: &str = "core_prompt_propose";
+/// Name of the tool reading and changing the board of ummanu (ADR-0204).
+pub const UMMANU: &str = "ummanu";
 /// Name of the tool showing an image of the owner by the id of its label (ADR-0184).
 pub const VIEW_IMAGE: &str = "view_image";
 

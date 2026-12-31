@@ -1,6 +1,7 @@
 //! The engine's side of ummanu, the pipeline whose product owner the assistant can be (ADR-0204),
-//! an owner-designed addition, not a port: its settings and the check of its connection, which
-//! `paseka-ummanu` runs. `paseka-engine` links none of it.
+//! an owner-designed addition, not a port: its settings, the lines that explain a refusal, the
+//! session keys of its sprints and the check of its connection, which `paseka-ummanu` runs. The
+//! assistant's tool over it is `tools::ummanu`.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -13,10 +14,12 @@ use crate::config::{self, Config, Fault};
 use crate::mcp::{Connection, Endpoint, Refusal};
 use crate::owner_turn::stash_dir;
 use crate::tools::redact::{mask_credentials, mask_values};
-use crate::tools::{char_byte, py_strip, squeeze};
+use crate::tools::{Interrupt, char_byte, py_strip, squeeze};
 
 /// Longest a check takes from connecting to its last answer.
 pub const CHECK_DEADLINE: Duration = Duration::from_secs(10);
+/// The start of every session key [`session_key`] makes.
+const SESSION_PREFIX: &str = "ummanu:";
 /// The address ummanu's server has unless its owner chose another port.
 const DEFAULT_URL: &str = "http://127.0.0.1:8078/mcp";
 /// Most characters shown of a tool error's code, and of its message.
@@ -64,7 +67,7 @@ impl Settings {
     }
 
     /// The token as the stash holds it now, without surrounding white space.
-    fn token(&self) -> Result<String, String> {
+    pub(crate) fn token(&self) -> Result<String, String> {
         let secret = &self.secret;
         let dir = self.stash.as_ref().ok_or_else(|| {
             format!(
@@ -87,8 +90,9 @@ impl Settings {
         }
     }
 
-    /// The line that tells the owner why ummanu gave no answer and what to do about it.
-    fn explain(&self, refusal: &Refusal, token: &str) -> String {
+    /// The line that tells the owner why an exchange bounded by `within` got no answer of ummanu
+    /// and what to do about it.
+    pub(crate) fn explain(&self, refusal: &Refusal, token: &str, within: Duration) -> String {
         let (url, secret) = (&self.endpoint.url, &self.secret);
         match refusal {
             Refusal::Unreachable => format!(
@@ -97,9 +101,10 @@ impl Settings {
             ),
             Refusal::TimedOut => format!(
                 "no answer from {url} within {} s: look at ummanu-po-mcp.service on ummanu's host \
-                 and at the SSH tunnel, then check again",
-                CHECK_DEADLINE.as_secs()
+                 and at the SSH tunnel, then try again",
+                within.as_secs()
             ),
+            Refusal::Interrupted => "the call was stopped before ummanu answered".to_owned(),
             Refusal::Token => format!(
                 "{secret} in the stash holds a line break, so it is no token: send the bot \
                  /secret {secret} with the token alone"
@@ -113,20 +118,34 @@ impl Settings {
                  to its address, by default {DEFAULT_URL}"
             ),
             Refusal::Tool(error) => {
-                let (Some(code), Some(message)) =
-                    (error["code"].as_str(), error["message"].as_str())
-                else {
-                    return self.explain(&Refusal::Protocol, token);
+                let Some((code, message)) = tool_error(error, token) else {
+                    return self.explain(&Refusal::Protocol, token, within);
                 };
                 format!(
-                    "ummanu answered the error {}: {}; the log of ummanu-po-mcp.service on \
-                     ummanu's host tells more",
-                    shown(code, token),
-                    shown(message, token)
+                    "ummanu answered the error {code}: {message}; the log of \
+                     ummanu-po-mcp.service on ummanu's host tells more"
                 )
             }
         }
     }
+}
+
+/// The key of the background session that answers the questions of the sprint `sprint`, a
+/// reference as ummanu writes it, or those of the cards without a sprint.
+pub fn session_key(sprint: Option<&str>) -> String {
+    format!("{SESSION_PREFIX}{}", sprint.unwrap_or("no-sprint"))
+}
+
+/// Whether [`session_key`] made the session key `key`.
+pub fn is_sprint_session(key: &str) -> bool {
+    key.starts_with(SESSION_PREFIX)
+}
+
+/// The code and the message of the tool error `error`, fit to be shown; `None` when it is not of
+/// ummanu's form.
+pub(crate) fn tool_error(error: &Value, token: &str) -> Option<(String, String)> {
+    let (code, message) = (error["code"].as_str()?, error["message"].as_str()?);
+    Some((shown(code, token), shown(message, token)))
 }
 
 /// Why there is nothing to check while the integration is off.
@@ -145,8 +164,8 @@ pub fn not_set_up() -> String {
 /// The line that names the reason and what to do; it never holds the token.
 pub fn check(settings: &Settings) -> Result<String, String> {
     let token = settings.token()?;
-    let (products, sprints) =
-        counts(&settings.endpoint, &token).map_err(|refusal| settings.explain(&refusal, &token))?;
+    let (products, sprints) = counts(&settings.endpoint, &token)
+        .map_err(|refusal| settings.explain(&refusal, &token, CHECK_DEADLINE))?;
     Ok(format!(
         "ummanu answers at {}: products {products}, open sprints {sprints}",
         settings.endpoint.url
@@ -155,7 +174,8 @@ pub fn check(settings: &Settings) -> Result<String, String> {
 
 /// How many products and open sprints the server at `endpoint` has.
 fn counts(endpoint: &Endpoint, token: &str) -> Result<(u64, u64), Refusal> {
-    let ummanu = Connection::open("ummanu", endpoint, token, CHECK_DEADLINE)?;
+    let interrupt = Interrupt::new();
+    let ummanu = Connection::open("ummanu", endpoint, token, CHECK_DEADLINE, &interrupt)?;
     let products = ummanu.call("list_products", &json!({"limit": 1}))?;
     let sprints = ummanu.call("list_sprints", &json!({"status": "open", "limit": 1}))?;
     let past_limit = sprints["left_out"].as_u64().ok_or(Refusal::Protocol)?;

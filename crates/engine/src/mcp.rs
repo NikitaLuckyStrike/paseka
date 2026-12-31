@@ -365,6 +365,8 @@ pub enum Refusal {
     Unreachable,
     /// The deadline passed.
     TimedOut,
+    /// The caller's interrupt fired.
+    Interrupted,
     /// The bearer token holds a line break or NUL, which no header can carry; nothing was sent.
     Token,
     /// The server refused the bearer token with HTTP status 401.
@@ -384,7 +386,8 @@ pub struct Connection {
 }
 
 impl Connection {
-    /// Opens a session with `server` at `endpoint`; it and all its calls end `within` from now.
+    /// Opens a session with `server` at `endpoint`; it, all its calls and its closing end `within`
+    /// from now, and at once when `interrupt` fires.
     ///
     /// # Errors
     /// Any [`Refusal`] but [`Refusal::Tool`].
@@ -393,6 +396,7 @@ impl Connection {
         endpoint: &Endpoint,
         token: &str,
         within: Duration,
+        interrupt: &Interrupt,
     ) -> Result<Self, Refusal> {
         let headers = client::check_headers(vec![(
             "Authorization".to_owned(),
@@ -400,14 +404,13 @@ impl Connection {
         )])
         .map_err(|_| Refusal::Token)?;
         let deadline = Instant::now() + within;
-        let interrupt = Interrupt::new();
         let session = client::Session::new(server, endpoint.clone(), headers, Some(within))
-            .open(Some(deadline), &interrupt)
-            .map_err(|failure| failure.refusal())?;
+            .open(Some(deadline), interrupt)
+            .map_err(|failure| refusal(&failure, interrupt))?;
         Ok(Self {
             session,
             deadline,
-            interrupt,
+            interrupt: interrupt.clone(),
         })
     }
 
@@ -421,7 +424,7 @@ impl Connection {
         let result = self
             .session
             .request("tools/call", Some(params), deadline, Some(&self.interrupt))
-            .map_err(|failure| failure.refusal())?;
+            .map_err(|failure| refusal(&failure, &self.interrupt))?;
         let structured = result.get("structuredContent").cloned();
         if result.get("isError").and_then(Value::as_bool) == Some(true) {
             return Err(Refusal::Tool(structured.unwrap_or_default()));
@@ -432,7 +435,18 @@ impl Connection {
 
 impl Drop for Connection {
     fn drop(&mut self) {
-        self.session.close();
+        self.session
+            .close(Some(self.deadline), Some(&self.interrupt));
+    }
+}
+
+/// What `failure` of a request under `interrupt` tells its caller: a fired interrupt cuts the
+/// socket, which can read as any failure of the transport.
+fn refusal(failure: &client::Failure, interrupt: &Interrupt) -> Refusal {
+    if interrupt.is_interrupted() {
+        Refusal::Interrupted
+    } else {
+        failure.refusal()
     }
 }
 

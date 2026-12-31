@@ -1,7 +1,8 @@
 //! A scripted C4G gateway on a Unix socket for the engine's tests. Each turn is answered by the
 //! next [`Answer`] of the script; routes and cancel are served; every request is recorded byte
 //! for byte. A responder answers any other target, so the fake also stands in for a C7 garden.
-//! Builders of script events, a scratch directory and a sleeper that only records come with it.
+//! Builders of script events, a scratch directory, a sleeper that only records and the run of one
+//! tool of a registry come with it.
 //! A test crate uses it with `mod fake_gateway;`.
 
 #![allow(dead_code, reason = "each test crate uses its own part of the fake")]
@@ -24,7 +25,7 @@ use paseka_contracts::generated::c4g::{
 };
 use paseka_engine::agent::{Sleeper, ThreadSleeper};
 use paseka_engine::skills::Skills;
-use paseka_engine::tools::Interrupt;
+use paseka_engine::tools::{Context, Interrupt, Output, Registry};
 use rustix::net::{AddressFamily, SocketAddrUnix, SocketType};
 use serde_json::{Value, json};
 
@@ -993,6 +994,25 @@ pub(crate) fn last_user_texts(fake: &FakeGateway, n: usize) -> Vec<String> {
 /// The route alias of each recorded turn request, in order.
 pub(crate) fn routes(fake: &FakeGateway) -> Vec<String> {
     turns(fake).iter().map(|b| request(b).route).collect()
+}
+
+/// Runs `name` with the object `input` from `registry`.
+pub(crate) fn run(registry: &Registry, name: &str, input: Value) -> Output {
+    run_under(registry, name, input, &Interrupt::new())
+}
+
+/// [`run`] until `interrupt` fires.
+pub(crate) fn run_under(
+    registry: &Registry,
+    name: &str,
+    input: Value,
+    interrupt: &Interrupt,
+) -> Output {
+    let Value::Object(input) = input else {
+        panic!("the input must be an object")
+    };
+    let cwd = Path::new("/");
+    registry.execute(name, &input, Context { cwd, interrupt })
 }
 
 /// `content` without the untrusted-data frame of tool `tool` and the notice that opens it.

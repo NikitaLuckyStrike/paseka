@@ -13,7 +13,7 @@ use std::process::Command;
 
 use fake_gateway::Scratch;
 use fake_mcp::{FakeMcp, Reply, Spec};
-use fake_ummanu::{Board, FakeUmmanu, TOKEN, config, product, save_token, sprint};
+use fake_ummanu::{Board, FakeUmmanu, TOKEN, assert_says, config, product, save_token, sprint};
 
 const BIN: &str = env!("CARGO_BIN_EXE_paseka-ummanu");
 
@@ -41,14 +41,6 @@ fn failure_at(url: &str) -> String {
     let dir = Scratch::new();
     save_token(&dir, TOKEN);
     refused(&config(&dir, url), 1)
-}
-
-/// Asserts that `line` holds every one of `parts`.
-#[track_caller]
-fn assert_says(line: &str, parts: &[&str]) {
-    for part in parts {
-        assert!(line.contains(part), "no {part:?} in {line:?}");
-    }
 }
 
 #[test]

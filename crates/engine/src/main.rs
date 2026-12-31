@@ -59,7 +59,7 @@ use paseka_engine::wire::c6::{ProviderSignals, TurnOutcome};
 use paseka_engine::wire::c8::Session;
 use paseka_engine::{
     day_meetings, day_summary, events, executor, garden, goals, hive, night, provider_signals,
-    window,
+    ummanu, window,
 };
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 
@@ -649,8 +649,9 @@ fn serve(path: Option<&Path>) -> (u8, String) {
             .text(night::ROUTE, &env)?
             .unwrap_or_else(|| night::DEFAULT_ROUTE.to_owned());
         let db = config.path(config::JOURNAL, &env)?;
-        // Each turn reads the core again; a fault found here refuses the start, not every turn.
+        // Each turn reads these again; a fault found here refuses the start, not every turn.
         Core::from_settings(&config, &env)?;
+        ummanu::Settings::read(&config, &env)?;
         let budget = config.timeout(config::OWNER_CALL_BUDGET, &env, DEFAULT_OWNER_CALL_BUDGET)?;
         let detaching = serve::detaching(&config, &env)?;
         let language = config.language()?;
