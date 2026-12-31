@@ -6,6 +6,11 @@ enum value or operation; a field becoming required; a type or validation keyword
 `else`, `dependentRequired` or `dependentSchemas` added or changed) needs a major bump (minor while `0.x`), an entry
 here and an ADR with `Affects: contract:<id>`. `cargo xtask contracts --base <rev>` enforces it.
 
+## C6 0.28.0
+- `SubmitTurnRequest` gains the optional `own_words` (additive): the words the owner typed or said in the messages of
+  the turn, apart from the quotes, forwarded messages, notes and file contents `prompt` also holds; 1 to 20,000
+  characters. Fixtures `SubmitTurnRequest.own_words` and `SubmitTurnRequest.empty_own_words`.
+
 ## C1 1.13.0
 - `Kind` gains `sprint_question` and `sprint_state` (additive, ADR-0204 section 6): a question of ummanu's board
   that only the owner can settle, and the end or the stall of a sprint. The core's `paseka-inbox sprint-event`
