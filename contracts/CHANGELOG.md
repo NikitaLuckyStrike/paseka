@@ -6,6 +6,12 @@ enum value or operation; a field becoming required; a type or validation keyword
 `else`, `dependentRequired` or `dependentSchemas` added or changed) needs a major bump (minor while `0.x`), an entry
 here and an ADR with `Affects: contract:<id>`. `cargo xtask contracts --base <rev>` enforces it.
 
+## C9 0.41.0
+- New section `[ummanu]` (additive, ADR-0204): `url`, the loopback `http://` address of ummanu's MCP server for
+  external product owners, which turns the integration on, and `secret`, the name of the stash entry with its token,
+  `UMMANU_TOKEN` when absent. No key holds the token. Fixtures `root.ummanu`, `root.ummanu_minimal`,
+  `root.ummanu_inline_token` and `root.ummanu_wrong_kind`.
+
 ## C7 0.38.4
 - Description of `ReconcileApplied`: a `duplicate` of a fact that names a day still ahead and one that names
   another is `not_applied` (ADR-0096). Description only: no field, value or method changes.

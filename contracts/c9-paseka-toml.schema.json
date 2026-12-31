@@ -921,6 +921,21 @@
         }
       }
     },
+    "ummanu": {
+      "type": "object",
+      "description": "The connection to ummanu's MCP server for external product owners (ADR-0204), which `paseka-ummanu` checks. The integration is on exactly when `url` is set. No key holds the token.",
+      "additionalProperties": false,
+      "properties": {
+        "url": {
+          "type": "string",
+          "description": "The `http://` URL of the server on a loopback host, under the rule of `engine.mcp.<server>.url`, such as `http://127.0.0.1:8078/mcp`; another host is reached through an SSH tunnel. Unset, the integration is off."
+        },
+        "secret": {
+          "type": "string",
+          "description": "The name of the stash entry (`stash.dir`) that holds the bearer token `ummanu po-client add` printed; default `UMMANU_TOKEN`."
+        }
+      }
+    },
     "feedback": {
       "type": "object",
       "description": "Feedback and anonymous statistics, `paseka-feedback` (ADR-0127, ADR-0131): nothing leaves the host without the owner's yes to the exact bytes.",

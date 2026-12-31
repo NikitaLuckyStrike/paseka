@@ -1,0 +1,87 @@
+# ADR-0204: The assistant as the product owner of ummanu, through ummanu's MCP server
+
+Status: accepted
+Date: 2026-12-31
+Affects: crates/engine, crates/core, contract:C9
+Relates to: ADR-0015 section 3 (the engine's MCP client and its loopback rule), ADR-0128 (the stash),
+ADR-0140 (background sessions), ADR-0189 section 11 (a second binary of the engine's package and its
+hive series), ADR-0027 (the engine's size)
+
+## Context
+
+An owner who runs both Paseka and ummanu wants one assistant. ummanu, a pipeline of coding agents,
+lets a program act as its product owner: the program reads the board, settles the questions of
+sprints and opens sprints through an MCP server for external product owners. Its contract is the page
+`docs/operations/external-po.md` of pasekahq/ummanu, read at commit
+`ce780ffa1e994a6cd8f3035146752b55b0f933ce`: Streamable HTTP on loopback, a bearer token per client, no
+session, `401` for a refused token and a failed call as a tool error with `{code, message}`. The human
+owner stays above the client: a change of a sprint's goal, money, deleted data and a production the
+sprint does not allow are theirs to decide.
+
+`paseka-engine` idles at 3,936 kB of its 4,096 kB budget, and an owner's chat must work the same
+whether ummanu runs or not.
+
+## Decision
+
+Paseka is an ordinary client of that server and uses nothing the page does not describe. Sections 1
+and 2 are implemented as far as each says; sections 3 to 6 bind the later parts of the integration.
+
+### 1. One switch
+
+The integration is on exactly when `[ummanu] url` is set. Without it no tool, prompt text, process,
+schedule or connection of it exists.
+
+C9 `[ummanu]` has two keys. `url` is the address of the server, plain `http` on a loopback host under
+the rule and with the refusal of `engine.mcp.<server>.url`; a server on another host is reached through
+an SSH tunnel. `secret` names the stash entry with the token, `UMMANU_TOKEN` by default. No key holds the
+token: the owner sends it with `/secret`. Implemented.
+
+### 2. One process, no daemon
+
+`paseka-ummanu` is the only new process, a binary of the `paseka-engine` package (module `ummanu`),
+released and installed beside `paseka-engine`, static and at most 2,097,152 bytes. The engine's binary
+links none of it.
+
+- `paseka-ummanu check [--config PATH]` reads the token from the stash, calls `list_products` and
+  `list_sprints` on one session within 10 s in all and prints one line on stdout with the address and
+  the numbers of products and open sprints. Implemented.
+- A failed check exits 1 with one line on stderr that names the reason and what to do: the integration is
+  not set up, the stash cannot be read or lacks the entry, nothing answers at the address, the deadline
+  passed, the token is refused, something else than ummanu's server answers, or a tool error with its
+  code and message. A usage error or a refused config exits 2. Implemented.
+- The token is in no output. The check prints no text of the server but the code and the message of a
+  tool error, with the token and every credential shape masked, on one line and cut to 300 characters
+  each. Implemented.
+- A short run on a hive series, made as `paseka-aims register` makes one, polls the board. Not
+  implemented.
+
+### 3. Where a question is answered
+
+A question that waits for the client is answered in a background session of the engine, one session key
+per sprint, started over C6 `submit_turn` with no channel. So it is never a turn of the owner's chat,
+and its text reaches no chat. Not implemented.
+
+### 4. How the engine reaches ummanu
+
+The engine offers ummanu through one tool of its own, which connects only when it is called. ummanu is
+never listed in `engine.mcp_servers`: every turn waits for those servers to connect, and a chat turn
+must not depend on ummanu. Not implemented.
+
+### 5. The owner's words
+
+Only a top-level owner turn may open a sprint or pass on the owner's answer. The quotation must be
+verbatim words of the owner's message, which the engine checks, and the engine fills the message
+reference itself. Not implemented.
+
+### 6. What reaches the chat
+
+A question for the owner and the end of a sprint reach the chat as owner inbox events derived from the
+board, each with an id that makes it arrive once. Not implemented.
+
+## Consequences
+
+- An install without `[ummanu] url` gains one binary on disk and nothing that runs.
+- The MCP client of the engine tells a `401` from the other refusals, which the check needs; the texts
+  the engine shows of a failed server are unchanged.
+- Every call to ummanu waits for a server that may be behind a tunnel, so each caller bounds the whole
+  exchange, not one request.

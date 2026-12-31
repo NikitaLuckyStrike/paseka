@@ -34,7 +34,7 @@ set -euo pipefail
 TRIPLE=x86_64-unknown-linux-musl
 # Every [[bin]] of the workspace is here, in CONNECTORS or in ci/release_bins.py's list of the
 # binaries the owner never gets; job `architecture` runs that check.
-BINS=(paseka paseka-inbox paseka-engine paseka-aims paseka-web paseka-tg paseka-connectors paseka-connectors-https
+BINS=(paseka paseka-inbox paseka-engine paseka-aims paseka-ummanu paseka-web paseka-tg paseka-connectors paseka-connectors-https
   paseka-connector-custom paseka-memory paseka-hive-mcp paseka-priv
   paseka-backup paseka-feedback paseka-feedback-upload paseka-garden paseka-garden-embed paseka-plugins paseka-plugin-nutrition
   paseka-plugin-finances paseka-plugin-activity paseka-plugin-garmin paseka-api)

@@ -92,7 +92,7 @@ pub fn tools(
 /// The directory of the owner's secrets (ADR-0128): `stash.dir`, which must be UTF-8 since the
 /// web helper's request carries it, else the one `paseka-tg` writes under `XDG_STATE_HOME` or
 /// `HOME`; `None` without any of them.
-fn stash_dir(
+pub(crate) fn stash_dir(
     config: &Config,
     env: &dyn Fn(&str) -> Option<OsString>,
 ) -> Result<Option<PathBuf>, config::Error> {

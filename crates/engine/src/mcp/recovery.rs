@@ -196,7 +196,10 @@ impl Link {
         deadline: Option<Instant>,
         interrupt: &Interrupt,
     ) -> Result<(Session, Vec<Value>), String> {
-        let session = self.session().open(deadline, interrupt)?;
+        let session = self
+            .session()
+            .open(deadline, interrupt)
+            .map_err(|f| f.to_string())?;
         let listed = if session.advertises("tools") {
             session
                 .list("tools/list", "tools", deadline, Some(interrupt))
