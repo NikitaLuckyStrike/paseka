@@ -52,16 +52,35 @@ shares the settings, the client and the lines that explain a refusal, and never 
 - The token is in no output. The check prints no text of the server but the code and the message of a
   tool error, with the token and every credential shape masked, on one line and cut to 300 characters
   each. Implemented.
-- A short run on a hive series, made as `paseka-aims register` makes one, polls the board. Not
-  implemented.
+- `paseka-ummanu run [--config PATH]` looks at the board once (module `ummanu_run`): it calls
+  `open_questions`, starts the turns of section 3 and prints one line, within 60 s in all.
+  Implemented.
+- A run that finds ummanu or the engine down, silent or stopping, or ummanu's board
+  `backend_unavailable`, starts nothing more, says so in its line and exits 0: the next run picks the
+  questions up. So does a run without `ummanu.url`. What somebody has to repair (a refused token,
+  another server, a state file it cannot use, any other refusal) exits 1 with one line on stderr, a
+  refused config 2. Implemented.
+- A hive series, made as `paseka-aims register` makes one, starts the run. Not implemented.
 
 ### 3. Where a question is answered
 
 A question that waits for the client is answered in a background session of the engine, one session key
 per sprint and one for the cards without a sprint, started over C6 `submit_turn` with no channel. So it
 is never a turn of the owner's chat, and its text reaches no chat. `ummanu::session_key` makes the key and
-`ummanu::is_sprint_session` recognises it, which gives the session its actions of section 4. Implemented
-but the start of the session.
+`ummanu::is_sprint_session` recognises it, which gives the session its actions of section 4. Implemented:
+
+- A run starts at most one turn in a session, for all its questions that are due, and none while the
+  session has a turn running or queued.
+- A question is due once for each wait, which its reference, `waiting_since` and
+  `owner_answer_recorded` name, and again 20 minutes after the last start while it still waits, three
+  times in all. A question that waits for the owner starts nothing.
+- `ummanu_run.json` beside `engine.journal` counts the starts of the questions on the board. It is
+  written after the engine took a turn, so a turn whose answer was lost may be started once more.
+- The input begins as a background event does, so the archive and the night do not take it for the
+  owner's words. It is a fixed text, the rules of ummanu's page in the assistant's terms, and a JSON
+  list with the reference, kind, sprint, `touches_production` and `owner_answer_recorded` of each
+  question. No title or other text of the board is in it: the assistant reads the card with the tool,
+  which frames it as data.
 
 ### 4. How the engine reaches ummanu
 
