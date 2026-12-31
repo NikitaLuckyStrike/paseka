@@ -1563,47 +1563,47 @@ fn the_quote_of_a_reply_is_not_in_the_own_words() {
 
 #[test]
 fn nothing_the_owner_only_passed_on_is_in_the_own_words() {
-    for (name, update) in [
-        ("text", forwarded("text", 1, json!({"text": "theirs"}))),
+    let origin = fixture_json("forward_user")["message"]["forward_origin"].clone();
+    let command = json!([{"type": "bot_command", "offset": 0, "length": 7}]);
+    let bot = json!({"id": 9, "is_bot": true, "first_name": "B"});
+    for (name, base, patch) in [
+        (
+            "text",
+            "text",
+            json!({"text": "theirs", "forward_origin": origin}),
+        ),
         (
             "caption",
-            forwarded("photo", 1, json!({"caption": "theirs"})),
+            "photo",
+            json!({"caption": "theirs", "forward_origin": origin}),
         ),
-        ("voice", forwarded("voice", 1, json!({"caption": "theirs"}))),
+        (
+            "voice",
+            "voice",
+            json!({"caption": "theirs", "forward_origin": origin}),
+        ),
         (
             "command",
-            forwarded(
-                "text",
-                1,
-                json!({"text": "/theirs",
-                       "entities": [{"type": "bot_command", "offset": 0, "length": 7}]}),
-            ),
+            "text",
+            json!({"text": "/theirs", "entities": command, "forward_origin": origin}),
         ),
         (
             "legacy forward",
-            with_message(
-                "text",
-                1,
-                json!({"text": "theirs", "forward_date": 1_789_000_000}),
-            ),
+            "text",
+            json!({"text": "theirs", "forward_date": 1_789_000_000}),
         ),
         (
             "origin of an unknown kind",
-            with_message(
-                "text",
-                1,
-                json!({"text": "theirs", "forward_origin": {"type": "new"}}),
-            ),
+            "text",
+            json!({"text": "theirs", "forward_origin": {"type": "new"}}),
         ),
         (
             "inline bot",
-            with_message(
-                "text",
-                1,
-                json!({"text": "theirs", "via_bot": {"id": 9, "is_bot": true, "first_name": "B"}}),
-            ),
+            "text",
+            json!({"text": "theirs", "via_bot": bot}),
         ),
     ] {
+        let update = with_message(base, 1, patch);
         assert_eq!(own_words_of(&mut H::new(), &[(0, &update)]), None, "{name}");
     }
 }
