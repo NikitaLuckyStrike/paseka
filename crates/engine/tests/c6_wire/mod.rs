@@ -12,7 +12,7 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-use paseka_contracts::generated::c4g::{Role, StopReason};
+use paseka_contracts::generated::c4g::{Role, StopReason, TurnRequest};
 use paseka_contracts::generated::c6::{
     Ack, IdleStatus, InboxTurns, InjectResponse, InterruptResponse, RouteSet, SessionStatus,
     SubmitTurnResponse, TurnEvent, TurnEventsPage, TurnOutcome, TurnReport, TurnState,
@@ -23,7 +23,7 @@ use paseka_engine::serve::{Ending, Runner, Server};
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::{Value, json};
 
-use crate::fake_gateway::{Answer, FakeGateway, LIVENESS, Scratch};
+use crate::fake_gateway::{self, Answer, FakeGateway, LIVENESS, Scratch, turns};
 
 const BIN: &str = env!("CARGO_BIN_EXE_paseka-engine");
 pub(crate) const OWNER: &str = "owner";
@@ -351,6 +351,38 @@ pub(crate) fn ended(socket: &Path, session: &str, turn: &str) -> TurnReport {
     let report = report(socket, session, turn);
     assert_eq!(report.state, TurnState::Ended, "{report:?}");
     report
+}
+
+/// `serve` against `fake` in `dir` with `engine.main_channel = "telegram"` and the config text
+/// `more` after it.
+pub(crate) fn serve(fake: &FakeGateway, dir: &Scratch, more: &str) -> Engine {
+    let path = config(&dir.0, fake.socket(), &dir.path("c6.sock"));
+    let base = fs::read_to_string(&path).unwrap();
+    fs::write(&path, format!("{base}main_channel = \"telegram\"\n{more}")).unwrap();
+    start(&dir.0, &path)
+}
+
+/// The owner's `prompt` on `channel`, run to its end.
+pub(crate) fn owner_turn(engine: &Engine, prompt: &str, channel: &str) -> TurnReport {
+    let body = json!({"session": OWNER, "prompt": prompt, "channel": channel});
+    let submitted = submit(&engine.socket, &body);
+    assert!(submitted.accepted);
+    ended(&engine.socket, OWNER, &submitted.turn.unwrap())
+}
+
+/// The `n`-th model request.
+pub(crate) fn sent(fake: &FakeGateway, n: usize) -> TurnRequest {
+    fake_gateway::request(&turns(fake)[n])
+}
+
+/// The names of the tools the request offered.
+pub(crate) fn tool_names(request: &TurnRequest) -> Vec<String> {
+    request
+        .tools
+        .iter()
+        .flatten()
+        .map(|t| t.name.clone())
+        .collect()
 }
 
 pub(crate) fn inject(socket: &Path, event_id: &str, attempt: u64) -> InjectResponse {

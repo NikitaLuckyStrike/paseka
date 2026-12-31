@@ -215,12 +215,19 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   (`serve` with the fake gateway as model and archive, and `night --stage f`) and the unit tests
   of `day_summary`.
 - The connection to ummanu (`src/ummanu.rs`, the binary `src/bin/paseka-ummanu.rs`, ADR-0204) is an
-  owner-designed addition, not a port. `paseka-engine` never links it. `check` calls ummanu's
-  `list_products` and `list_sprints` through `mcp::Connection` with the token of the stash; the
-  token is in no output, and of the server's text only a tool error's code and message is shown,
-  masked. Tests: `tests/ummanu.rs` runs the binary against `tests/fake_ummanu/`, a server on
-  `tests/fake_mcp/` that answers from the products, sprints and questions a test sets
-  (`mod fake_gateway; mod fake_mcp; mod fake_ummanu;`).
+  owner-designed addition, not a port. `check` calls ummanu's `list_products` and `list_sprints`
+  through `mcp::Connection` with the token of the stash; the token is in no output, and of the
+  server's text only a tool error's code and message is shown, masked. Tests: `tests/ummanu.rs`
+  runs the binary against `tests/fake_ummanu/`, a server on
+  `tests/fake_mcp/` that answers from the products, sprints and questions a test sets and takes the
+  writes with the contract's refusals (`mod fake_gateway; mod fake_mcp; mod fake_ummanu;`).
+- The tool `ummanu` (`src/tools/ummanu.rs`, ADR-0204 sections 3 to 5) is an owner-designed addition, not a
+  port, registered for every turn when `ummanu.url` is set. Nothing connects before a call, and one
+  call is one session with ummanu's server, 15 s at most with its closing. `ACTIONS` alone says which
+  turns may use an action and which action shows a write; `Ummanu::admit` refuses before anything
+  connects. The engine sets the `request_id` of a write and refuses one from the model. A new action
+  is a row of `ACTIONS`, not a tool of its own: the engine is close to its budgets. Tests:
+  `tests/ummanu_tool.rs`.
 - The goals' run (`src/aim_run.rs`, `src/aim_sources.rs`, `src/aim_explore.rs`,
   `src/aim_people.rs`, the binary `src/bin/paseka-aims.rs`, ADR-0189 sections 10 and 11 and its
   amendments of 2026-12-19, ADR-0193 section 12) is an owner-designed addition, not a port.

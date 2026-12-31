@@ -54,6 +54,7 @@ pub const PASEKA_TOOLS: &[&str] = &[
     "skills_list",
     "skill_view",
     "terminal",
+    "ummanu",
     "view_image",
     "web_extract",
     "web_search",
