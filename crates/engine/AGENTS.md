@@ -214,6 +214,13 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   `engine.c6_socket` and never changes the night's exit status. Tests: `tests/day_summary.rs`
   (`serve` with the fake gateway as model and archive, and `night --stage f`) and the unit tests
   of `day_summary`.
+- The connection to ummanu (`src/ummanu.rs`, the binary `src/bin/paseka-ummanu.rs`, ADR-0204) is an
+  owner-designed addition, not a port. `paseka-engine` never links it. `check` calls ummanu's
+  `list_products` and `list_sprints` through `mcp::Connection` with the token of the stash; the
+  token is in no output, and of the server's text only a tool error's code and message is shown,
+  masked. Tests: `tests/ummanu.rs` runs the binary against `tests/fake_ummanu/`, a server on
+  `tests/fake_mcp/` that answers from the products, sprints and questions a test sets
+  (`mod fake_gateway; mod fake_mcp; mod fake_ummanu;`).
 - The goals' run (`src/aim_run.rs`, `src/aim_sources.rs`, `src/aim_explore.rs`,
   `src/aim_people.rs`, the binary `src/bin/paseka-aims.rs`, ADR-0189 sections 10 and 11 and its
   amendments of 2026-12-19, ADR-0193 section 12) is an owner-designed addition, not a port.

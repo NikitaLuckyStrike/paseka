@@ -40,6 +40,7 @@ mod sort;
 pub mod tools;
 pub mod trace;
 pub mod turn_tokens;
+pub mod ummanu;
 #[cfg(feature = "web")]
 pub mod web;
 pub mod weekly_limit;

@@ -175,6 +175,9 @@
 # The `paseka-aims` section follows ADR-0189 section 11 (the goals' run, a binary of the engine's
 # package that a hive series starts; no process between runs):
 #   PASEKA_AIMS_MAX_BINARY_BYTES     static release binary size              (default 2048 KiB)
+# The `paseka-ummanu` section follows ADR-0204 (the connection to ummanu, a binary of the engine's
+# package that runs once per command):
+#   PASEKA_UMMANU_MAX_BINARY_BYTES   static release binary size              (default 2097152 B)
 # The `paseka-connector-gmail` section follows ADR-0191 section 10 (sizes only; a run is bounded by
 # its unit's MemoryMax), with its sibling `paseka-connector-calendar` and the holder of their grant
 # `paseka-connectors-https`, a sibling of `paseka-connectors` and the only TLS of the runner
@@ -204,11 +207,11 @@
 # Usage: ci/budgets.sh [paseka [paseka-inbox [paseka-engine [paseka-web [paseka-web-loopback [paseka-tg
 #   [paseka-garden [paseka-garden-embed [paseka-memory [paseka-connectors [paseka-hive-mcp [paseka-priv
 #   [paseka-garden-embed-native [paseka-backup [paseka-feedback [paseka-plugins [paseka-plugin-nutrition [paseka-api [paseka-intake
-#   [paseka-aims [paseka-connector-gmail [paseka-connector-custom]]]]]]]]]]]]]]]]]]]]]]
+#   [paseka-aims [paseka-connector-gmail [paseka-connector-custom [paseka-ummanu]]]]]]]]]]]]]]]]]]]]]]]
 #   (paseka-inbox, paseka-engine, paseka-web, paseka-tg, paseka-garden, paseka-memory, paseka-connectors,
 #   paseka-hive-mcp, paseka-priv, paseka-backup, paseka-feedback, paseka-plugins,
-#   paseka-plugin-nutrition, paseka-api, paseka-intake, paseka-aims, paseka-connector-gmail and
-#   paseka-connector-custom
+#   paseka-plugin-nutrition, paseka-api, paseka-intake, paseka-aims, paseka-connector-gmail,
+#   paseka-connector-custom and paseka-ummanu
 #   default to siblings of paseka; paseka-plugin-finances, paseka-plugin-activity and paseka-plugin-garmin are
 #   always siblings of paseka-plugin-nutrition;
 #   paseka-web-loopback to target/web-loopback/x86_64-unknown-linux-musl/release/paseka-web;
@@ -220,15 +223,16 @@
 # paseka-web (both builds), paseka-tg, paseka-garden, paseka-garden-embed, paseka-memory,
 # paseka-connectors, paseka-hive-mcp, paseka-priv, paseka-garden-embed-native, paseka-backup,
 # paseka-feedback (with its uploader), paseka-plugins (the host and the four plugin programs),
-# paseka-api, paseka-intake, paseka-aims, paseka-connector-gmail, paseka-connector-custom; names are
-# separated by spaces. A skipped section reads none of its
+# paseka-api, paseka-intake, paseka-aims, paseka-connector-gmail, paseka-connector-custom,
+# paseka-ummanu; names are separated by spaces. A skipped section reads none of its
 # arguments, so its binaries need not exist. CI splits the sections over the parallel jobs
 # `budgets-1` and `budgets-2` of .github/workflows/ci.yml, each within the 10 notices of a step.
 set -euo pipefail
 
 sections=(paseka paseka-inbox paseka-engine paseka-web paseka-tg paseka-garden paseka-garden-embed paseka-memory
   paseka-connectors paseka-hive-mcp paseka-priv paseka-garden-embed-native paseka-backup paseka-feedback
-  paseka-plugins paseka-api paseka-intake paseka-aims paseka-connector-gmail paseka-connector-custom)
+  paseka-plugins paseka-api paseka-intake paseka-aims paseka-connector-gmail paseka-connector-custom
+  paseka-ummanu)
 read -ra only <<<"${PASEKA_BUDGETS_ONLY:-}"
 read -ra skip <<<"${PASEKA_BUDGETS_SKIP:-}"
 if [ "${#only[@]}" -gt 0 ] && [ "${#skip[@]}" -gt 0 ]; then
@@ -952,6 +956,15 @@ if selected paseka-connector-custom; then
   if [ "$size" -gt "$custom_max_bytes" ]; then echo "::error::paseka-connector-custom binary size $size > $custom_max_bytes"; fail=1; fi
   static_or_fail "$custom" "paseka-connector-custom"
   notice paseka-connector-custom "binary $size B (budget $custom_max_bytes B)"
+fi
+if selected paseka-ummanu; then
+  ummanu="${23:-$(dirname "$bin")/paseka-ummanu}"
+  ummanu_max_bytes="${PASEKA_UMMANU_MAX_BINARY_BYTES:-2097152}"
+  size=$(stat -c %s "$ummanu")
+  echo "binary: $ummanu $size bytes (budget $ummanu_max_bytes)"
+  if [ "$size" -gt "$ummanu_max_bytes" ]; then echo "::error::paseka-ummanu binary size $size > $ummanu_max_bytes"; fail=1; fi
+  static_or_fail "$ummanu" "paseka-ummanu"
+  notice paseka-ummanu "binary $size B (budget $ummanu_max_bytes B)"
 fi
 if [ -s "$work/missing" ]; then
   while read -r key; do echo "::error::a driver did not report $key"; done <"$work/missing"

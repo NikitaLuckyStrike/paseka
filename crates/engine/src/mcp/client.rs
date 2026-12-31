@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
+use super::Refusal;
 use crate::gateway::{self, Chunk, Conn, Head, MAX_LINE, feed, next_line};
 use crate::tools::{Interrupt, Running};
 
@@ -46,8 +47,12 @@ const PARSE_ERROR: i64 = -32700;
 const INVALID_REQUEST: i64 = -32600;
 const METHOD_NOT_FOUND: i64 = -32601;
 const INTERNAL_ERROR: i64 = -32603;
+/// The [`Failure::Rpc`] code of every answer with HTTP status 401.
+const UNAUTHORIZED: i64 = 401;
 const CONNECTION_CLOSED: i64 = -32000;
 
+/// The text of an event stream the server ended before its answer.
+const STREAM_ENDED: &str = "SSE stream ended without a response";
 /// The text of a connection the server closed before its answer.
 const DISCONNECTED: &str = "Server disconnected without sending a response.";
 /// Lowercase texts of a failure that means the server lost the session.
@@ -75,7 +80,7 @@ const SECRET_HEADER_WORDS: [&str; 7] = [
 pub(crate) enum Failure {
     /// A JSON-RPC error answer, or one the transport stands in for the answer.
     Rpc {
-        /// The JSON-RPC error code.
+        /// The JSON-RPC error code, or [`UNAUTHORIZED`].
         code: i64,
         /// The error message.
         message: String,
@@ -116,6 +121,27 @@ impl Failure {
         Self::Transport {
             kind: "RemoteProtocolError",
             text: text.into(),
+        }
+    }
+
+    /// What this failure of a request tells about the server at the address.
+    pub(crate) fn refusal(&self) -> Refusal {
+        match self {
+            Self::TimedOut
+            | Self::Transport {
+                kind: "ConnectTimeout" | "ReadTimeout" | "WriteTimeout",
+                ..
+            } => Refusal::TimedOut,
+            Self::Transport {
+                kind: "ConnectError" | "ReadError" | "WriteError",
+                ..
+            } => Refusal::Unreachable,
+            Self::Transport { text, .. } if text == DISCONNECTED => Refusal::Unreachable,
+            Self::Rpc { message, .. } if message == STREAM_ENDED => Refusal::Unreachable,
+            Self::Rpc {
+                code: UNAUTHORIZED, ..
+            } => Refusal::Unauthorized,
+            _ => Refusal::Protocol,
         }
     }
 
@@ -325,20 +351,19 @@ impl Session {
     /// Runs the initialize handshake within `deadline`; `interrupt` ends it early.
     ///
     /// # Errors
-    /// The text of the failure.
+    /// [`Failure`] of the exchange, or of an answer that opens no session.
     pub(crate) fn open(
         mut self,
         deadline: Option<Instant>,
         interrupt: &Interrupt,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, Failure> {
         let params = json!({
             "protocolVersion": LATEST_HANDSHAKE_VERSION,
             "capabilities": {},
             "clientInfo": {"name": "mcp", "version": "0.1.0"},
         });
-        let (result, head) = self
-            .round_trip("initialize", Some(params), deadline, Some(interrupt))
-            .map_err(|f| f.to_string())?;
+        let (result, head) =
+            self.round_trip("initialize", Some(params), deadline, Some(interrupt))?;
         if let Some(id) = head.session_id.filter(|id| !id.is_empty()) {
             self.id = Some(id);
         }
@@ -346,18 +371,25 @@ impl Session {
         match version {
             Some(v) if HANDSHAKE_VERSIONS.contains(&v) => v.clone_into(&mut self.protocol),
             other => {
-                return Err(format!(
-                    "Unsupported protocol version from the server: {}",
-                    other.unwrap_or("None")
+                return Err(Failure::rpc(
+                    INVALID_REQUEST,
+                    format!(
+                        "Unsupported protocol version from the server: {}",
+                        other.unwrap_or("None")
+                    ),
                 ));
             }
         }
         self.capabilities = match result.get("capabilities") {
             Some(Value::Object(caps)) => caps.clone(),
-            _ => return Err("initialize result has no capabilities".into()),
+            _ => {
+                return Err(Failure::rpc(
+                    INVALID_REQUEST,
+                    "initialize result has no capabilities",
+                ));
+            }
         };
-        self.notify("notifications/initialized", deadline, interrupt)
-            .map_err(|f| f.to_string())?;
+        self.notify("notifications/initialized", deadline, interrupt)?;
         Ok(self)
     }
 
@@ -533,17 +565,11 @@ impl Session {
             ));
         }
         if head.status >= 400 {
-            if content_type == "application/json"
-                && let Ok(body) = whole_body(conn, &head)
-                && let Ok(Value::Object(message)) = serde_json::from_slice::<Value>(&body)
-                && let Some(error) = message.get("error")
-            {
-                return Err(rpc_error(error));
-            }
-            return Err(match head.status {
-                404 if self.id.is_some() => Failure::rpc(INVALID_REQUEST, "Session terminated"),
-                404 => Failure::rpc(METHOD_NOT_FOUND, "Not Found"),
-                _ => Failure::rpc(INTERNAL_ERROR, "Server returned an error response"),
+            return Err(match self.error_answer(conn, &head, &content_type) {
+                Failure::Rpc { message, .. } if head.status == 401 => {
+                    Failure::rpc(UNAUTHORIZED, message)
+                }
+                other => other,
             });
         }
         let result = match content_type.as_str() {
@@ -568,6 +594,23 @@ impl Session {
             }
         };
         Ok((result, head))
+    }
+
+    /// The failure of an answer with status 400 or above: the JSON-RPC error of its body, else
+    /// one that stands for the status.
+    fn error_answer(&self, conn: &mut Conn<TcpStream>, head: &Head, content_type: &str) -> Failure {
+        if content_type == "application/json"
+            && let Ok(body) = whole_body(conn, head)
+            && let Ok(Value::Object(message)) = serde_json::from_slice::<Value>(&body)
+            && let Some(error) = message.get("error")
+        {
+            return rpc_error(error);
+        }
+        match head.status {
+            404 if self.id.is_some() => Failure::rpc(INVALID_REQUEST, "Session terminated"),
+            404 => Failure::rpc(METHOD_NOT_FOUND, "Not Found"),
+            _ => Failure::rpc(INTERNAL_ERROR, "Server returned an error response"),
+        }
     }
 
     /// Fails fast when the URL answers a successful request with a content type no MCP
@@ -828,10 +871,7 @@ fn event_stream(conn: &mut Conn<TcpStream>, head: &Head, id: u64) -> Result<Valu
         let raw = match next_line(conn, &mut chunk, &mut line, &mut scanned) {
             Ok(raw) => raw,
             Err(gateway::Error::Cut) => {
-                return Err(Failure::rpc(
-                    CONNECTION_CLOSED,
-                    "SSE stream ended without a response",
-                ));
+                return Err(Failure::rpc(CONNECTION_CLOSED, STREAM_ENDED));
             }
             Err(gateway::Error::Malformed(gateway::Malformed::LineTooLarge)) => {
                 return Err(Failure::protocol(format!(

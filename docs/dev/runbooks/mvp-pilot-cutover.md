@@ -183,7 +183,7 @@ with its present bytes, one line `removed <path>` each; an edited one stays, nam
 
 Expected: `git describe` prints `<TAG>-0-g<sha>`. The archive's check prints
 `paseka-x86_64-unknown-linux-musl.tar.gz: OK`. `sha256sum -c SHA256SUMS` prints `OK` for every
-file `SHA256SUMS` lists: the 23 binaries `paseka`, `paseka-inbox`, `paseka-engine`, `paseka-aims`,
+file `SHA256SUMS` lists: the 24 binaries `paseka`, `paseka-inbox`, `paseka-engine`, `paseka-aims`, `paseka-ummanu`,
 `paseka-web`, `paseka-tg`, `paseka-connectors`, `paseka-connectors-https`, `paseka-connector-custom`,
 `paseka-memory`, `paseka-hive-mcp`, `paseka-priv`, `paseka-backup`,
 `paseka-feedback`, `paseka-feedback-upload`, `paseka-garden`, `paseka-garden-embed`, `paseka-plugins`,
@@ -192,16 +192,16 @@ and `paseka-api` (the list `BINS` of `ci/release.sh`), the two files of each con
 (`test`, `gmail` and `calendar`), every file of the first-party plugins under `plugins/` and the
 hive's files under `hive-py/`; that `SHA256SUMS`
 equals the one in the notes of the release `<TAG>`. `--verify` prints `verified <RELEASE_DIR>: ...`
-naming the 22 binaries the script installs (all but `paseka-priv`, which is 5.2's) and the hive's
+naming the 23 binaries the script installs (all but `paseka-priv`, which is 5.2's) and the hive's
 identity, and one of the three record lines. The install prints `installed` or `unchanged` for each
-of the 22 binaries in `$HOME/.local/bin`, each plugin file, each file of the connectors but `test`,
+of the 23 binaries in `$HOME/.local/bin`, each plugin file, each file of the connectors but `test`,
 each unit and each slice in `<CONFIG_HOME>/systemd/user`
 (the lists `units` and `slices` of `deploy/install.sh`), the line
 `write <CONFIG_HOME>/paseka/paseka.toml before the first start` and the `systemctl --user` commands;
 it starts nothing. `paseka --version` prints `paseka <TAG>-0-g<sha>`, the
 output of `git describe` above (ADR-0109).
 
-Pass: exit 0 and the 22 binaries in place. Fail: a `FAILED` line of `sha256sum -c`,
+Pass: exit 0 and the 23 binaries in place. Fail: a `FAILED` line of `sha256sum -c`,
 `install.sh: verify: ...` (nothing was copied) or another `install.sh: <step>: <reason>` line.
 
 Roll back: remove what the install printed as `installed`; on a host without an earlier release
@@ -211,7 +211,7 @@ printed as `replaced` or `unchanged` was there before this step
 (an earlier release, or a slice of the host's hive) and stays.
 
 ```sh
-cd ~/.local/bin && rm paseka-install.record paseka paseka-inbox paseka-engine paseka-aims paseka-web \
+cd ~/.local/bin && rm paseka-install.record paseka paseka-inbox paseka-engine paseka-aims paseka-ummanu paseka-web \
   paseka-tg paseka-connectors paseka-connectors-https paseka-connector-custom paseka-memory \
   paseka-hive-mcp paseka-backup paseka-feedback paseka-feedback-upload \
   paseka-garden paseka-garden-embed paseka-plugins paseka-plugin-nutrition paseka-plugin-finances \

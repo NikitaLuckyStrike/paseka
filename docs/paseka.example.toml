@@ -370,6 +370,14 @@ dir = "/srv/example/state/paseka/telegram/stash"
 # The static form page the button of /secret opens; unset, the project's GitHub Pages copy.
 form_url = "https://pasekahq.github.io/paseka/stash/"
 
+# ummanu, whose product owner the assistant can be (ADR-0204). Without url the integration is off.
+# `paseka-ummanu check` tells whether the connection works. No key holds the token.
+[ummanu]
+# The MCP server for external product owners, on loopback only; an SSH tunnel reaches another host.
+url = "http://127.0.0.1:8078/mcp"
+# The stash entry with the token `ummanu po-client add` printed, sent to the bot with /secret.
+secret = "UMMANU_TOKEN"
+
 # paseka-feedback: signals of an unhappy owner, response time, local insights, the anonymous batch
 # and bug reports, which leave only after the owner's yes to their exact bytes (ADR-0127, ADR-0131).
 # Every key is optional; these are the defaults. The store is $XDG_STATE_HOME/paseka/feedback.
