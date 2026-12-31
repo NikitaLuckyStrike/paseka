@@ -24,6 +24,7 @@ pub use no_ask_guard::{
 };
 pub use owner_urgent::OwnerUrgent;
 pub use state_db_guard::{InvalidDbPath, StateDbGuard};
+pub(crate) use tool_guardrails::canonical;
 pub use tool_guardrails::{GuardrailConfig, IDEMPOTENT_TOOLS, MUTATING_TOOLS, ToolGuardrails};
 pub use turn_reminder::TurnReminder;
 pub use turn_result::TurnResult;

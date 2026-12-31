@@ -10,17 +10,18 @@ mod fake_gateway;
 mod fake_mcp;
 mod fake_ummanu;
 
-use std::fs;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use c6_wire::{Engine, OWNER, ended, owner_turn, sent, start, submit, tool_names};
-use fake_gateway::{FakeGateway, Scratch, call, run, run_under, text_step, tool_step, unframed};
+use c6_wire::{OWNER, ended, owner_turn, sent, serve, submit, tool_names};
+use fake_gateway::{
+    FakeGateway, Scratch, call, error, json_of, last_result, run, run_under, text_step, tool_step,
+    unframed,
+};
 use fake_mcp::{FakeMcp, Reply, Spec};
 use fake_ummanu::{
     Board, FakeUmmanu, TOKEN, assert_says, config, product, question, save_token, sprint, tables,
 };
-use paseka_contracts::generated::c4g::TurnRequest;
 use paseka_contracts::generated::c6::TurnOutcome;
 use paseka_engine::config::Config;
 use paseka_engine::journal::Turn;
@@ -47,15 +48,6 @@ fn board() -> Board {
         ],
         ..Board::default()
     }
-}
-
-/// `serve` against `gateway` in `dir` with the owner's channel `telegram` and the config tables
-/// `extra`.
-fn serve(gateway: &FakeGateway, dir: &Scratch, extra: &str) -> Engine {
-    let path = c6_wire::config(&dir.0, gateway.socket(), &dir.path("c6.sock"));
-    let base = fs::read_to_string(&path).unwrap();
-    fs::write(&path, format!("{base}main_channel = \"telegram\"\n{extra}")).unwrap();
-    start(&dir.0, &path)
 }
 
 /// The registry of `turn` of `origin` in the session `key` with only the tool, over the server at
@@ -86,27 +78,6 @@ fn asked(action: &str, arguments: &Value) -> Value {
 /// The output of `action` with `arguments` from `registry`.
 fn act(registry: &Registry, action: &str, arguments: &Value) -> Output {
     run(registry, "ummanu", asked(action, arguments))
-}
-
-/// The text of the error `output`, which is not framed.
-#[track_caller]
-fn error_of(output: &Output) -> String {
-    assert!(output.is_error, "{}", output.content);
-    let body: Value = serde_json::from_str(&output.content).unwrap();
-    body["error"].as_str().unwrap().to_owned()
-}
-
-/// The JSON inside the untrusted frame of the answer `output`.
-#[track_caller]
-fn answer_of(output: &Output) -> Value {
-    assert!(!output.is_error, "{}", output.content);
-    serde_json::from_str(unframed("ummanu", &output.content)).unwrap()
-}
-
-/// The last tool result `request` hands back to the model.
-fn handed_back(request: &TurnRequest) -> &str {
-    let mut blocks = request.messages.iter().rev().flat_map(|m| &m.content);
-    blocks.find_map(|b| b.content.as_deref()).unwrap()
 }
 
 #[test]
@@ -197,11 +168,11 @@ fn a_turn_of_serve_acts_by_its_own_session_and_channel() {
     for n in [1, 3] {
         let request = sent(&gateway, n);
         let answer: Value =
-            serde_json::from_str(unframed("ummanu", handed_back(&request))).unwrap();
+            serde_json::from_str(unframed("ummanu", &last_result(&request))).unwrap();
         assert_eq!(answer["action"], "comment");
     }
     let refused = sent(&gateway, 5);
-    assert_says(handed_back(&refused), &["comment is refused in this turn"]);
+    assert_says(&last_result(&refused), &["comment is refused in this turn"]);
     assert_eq!(ummanu.server.connections(), connections);
 }
 
@@ -297,7 +268,7 @@ fn the_kind_of_the_turn_decides_the_actions_and_a_refused_one_connects_nowhere()
                     "only a turn on the owner's own message on the main channel may use it"
                 };
                 assert_says(
-                    &error_of(&output),
+                    &error(&output),
                     &[case.action, "the owner's own message", may],
                 );
             }
@@ -310,29 +281,41 @@ fn a_repeated_write_of_a_turn_is_one_write_and_any_other_call_another() {
     let ummanu = FakeUmmanu::start(board());
     let dir = Scratch::new();
     save_token(&dir, TOKEN);
-    let in_turn = |session, number| {
+    let owner = (OWNER, Origin::TopLevelOwner);
+    let write = |(session, number), action, arguments: &Value| {
         let turn = Turn { session, number };
-        let owner = (OWNER, Origin::TopLevelOwner);
-        registry(&dir, &ummanu.server.url(), turn, owner)
+        let registry = registry(&dir, &ummanu.server.url(), turn, owner);
+        let output = act(&registry, action, arguments);
+        assert!(!output.is_error, "{}", output.content);
+        json_of("ummanu", &output)
     };
     let first = json!({"ref": "shop-1", "text": "Go on."});
     let second = json!({"ref": "shop-1", "text": "Stop."});
 
-    let answers = [
-        act(&in_turn(7, 1), "comment", &first),
-        act(&in_turn(7, 1), "comment", &first),
-    ];
-    assert_eq!(answer_of(&answers[0]), answer_of(&answers[1]));
+    let answer = write((7, 1), "comment", &first);
+    assert_eq!(write((7, 1), "comment", &first), answer);
     assert_eq!(ummanu.board.lock().unwrap().written.len(), 1);
 
-    answer_of(&act(&in_turn(7, 1), "comment", &second));
-    answer_of(&act(&in_turn(7, 2), "comment", &first));
-    answer_of(&act(&in_turn(8, 1), "comment", &first));
+    write((7, 1), "comment", &second);
+    write((7, 2), "comment", &first);
+    write((8, 1), "comment", &first);
     assert_eq!(ummanu.board.lock().unwrap().written.len(), 4);
+
+    // `serde_json` keeps the order of keys only in a build of the whole workspace. The fake does
+    // not look into the items of `definition_of_done`, so they can hold the nested objects.
+    let ordered = json!({"goal": "Pay by card.", "product": "product:shop", "issues": ["issue:1"],
+                        "projects": ["shop"],
+                        "definition_of_done": [{"text": "It pays.", "proof": {"by": 1, "at": 2}}]});
+    let reordered = json!({"definition_of_done": [{"proof": {"at": 2, "by": 1}, "text": "It pays."}],
+                           "projects": ["shop"], "issues": ["issue:1"], "product": "product:shop",
+                           "goal": "Pay by card."});
+    let answer = write((7, 1), "open_sprint", &ordered);
+    assert_eq!(write((7, 1), "open_sprint", &reordered), answer);
+    assert_eq!(ummanu.board.lock().unwrap().written.len(), 5);
 
     let connections = ummanu.server.connections();
     let own = json!({"ref": "shop-1", "text": "Go on.", "request_id": "mine"});
-    let refused = error_of(&act(&in_turn(7, 1), "comment", &own));
+    let refused = error(&act(&owners(&dir, &ummanu.server.url()), "comment", &own));
     assert_says(&refused, &["the engine sets request_id"]);
     assert_eq!(ummanu.server.connections(), connections);
 }
@@ -386,7 +369,7 @@ fn unanswered(action: &str, arguments: &Value, stop: bool) -> (String, Duration)
         }
         call.join().unwrap()
     });
-    (error_of(&output), begun.elapsed())
+    (error(&output), begun.elapsed())
 }
 
 #[test]
@@ -450,7 +433,7 @@ fn a_refused_connection_is_explained_and_changed_nothing() {
     let owner = (OWNER, Origin::TopLevelOwner);
 
     let dir = Scratch::new();
-    let without = error_of(&act(
+    let without = error(&act(
         &registry(&dir, &url, TURN, owner),
         "comment",
         &comment,
@@ -459,7 +442,7 @@ fn a_refused_connection_is_explained_and_changed_nothing() {
     assert_eq!(ummanu.server.connections(), 0);
 
     save_token(&dir, "synthetic-revoked-token");
-    let revoked = error_of(&act(
+    let revoked = error(&act(
         &registry(&dir, &url, TURN, owner),
         "comment",
         &comment,
@@ -474,7 +457,7 @@ fn a_refused_connection_is_explained_and_changed_nothing() {
     assert!(!revoked.contains("synthetic-revoked-token"), "{revoked}");
 
     drop(ummanu);
-    let dead = error_of(&act(&owners(&dir, &url), "comment", &comment));
+    let dead = error(&act(&owners(&dir, &url), "comment", &comment));
     assert_says(&dead, &["nothing answers at", &url, "Nothing was changed"]);
 }
 
@@ -490,7 +473,8 @@ fn an_answer_is_framed_as_data_without_the_token() {
         &json!({}),
     );
 
-    let answer = answer_of(&output);
+    assert!(!output.is_error, "{}", output.content);
+    let answer = json_of("ummanu", &output);
     assert_eq!(answer["questions"][0]["title"], "Is [REDACTED] right?");
     assert_eq!(answer["questions"][1]["ref"], "shop-2");
 }

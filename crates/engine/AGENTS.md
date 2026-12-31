@@ -216,8 +216,9 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   of `day_summary`.
 - The connection to ummanu (`src/ummanu.rs`, the binary `src/bin/paseka-ummanu.rs`, ADR-0204) is an
   owner-designed addition, not a port. `check` calls ummanu's `list_products` and `list_sprints`
-  through `mcp::Connection` with the token of the stash; the token is in no output, and of the server's text only a tool error's code and message is shown,
-  masked. Tests: `tests/ummanu.rs` runs the binary against `tests/fake_ummanu/`, a server on
+  through `mcp::Connection` with the token of the stash; the token is in no output, and of the
+  server's text only a tool error's code and message is shown, masked. Tests: `tests/ummanu.rs`
+  runs the binary against `tests/fake_ummanu/`, a server on
   `tests/fake_mcp/` that answers from the products, sprints and questions a test sets and takes the
   writes with the contract's refusals (`mod fake_gateway; mod fake_mcp; mod fake_ummanu;`).
 - The tool `ummanu` (`src/tools/ummanu.rs`, ADR-0204 sections 3 to 5) is an owner-designed addition, not a

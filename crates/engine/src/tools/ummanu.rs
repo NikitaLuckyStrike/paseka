@@ -16,7 +16,7 @@ use super::{
 };
 use crate::journal::Turn;
 use crate::mcp::{Connection, Refusal};
-use crate::policy::Origin;
+use crate::policy::{Origin, canonical};
 use crate::ummanu::{Settings, is_sprint_session, tool_error};
 
 /// Longest one call takes, the closing of its session included.
@@ -188,7 +188,7 @@ impl Ummanu {
     }
 
     /// The arguments of `action` in `input`, with the `request_id` of a write: the same for the
-    /// same call of the same turn, another for any other call.
+    /// same call of the same turn in any order of its keys, another for any other call.
     fn arguments(&self, action: Action, input: &Map<String, Value>) -> Result<Value, String> {
         let mut arguments = match input.get("arguments") {
             None | Some(Value::Null) => Map::new(),
@@ -200,7 +200,8 @@ impl Ummanu {
         }
         if action.check.is_some() {
             let Turn { session, number } = self.turn;
-            let call = json!([session, number, action.name, arguments]).to_string();
+            let mut call = String::new();
+            canonical(&json!([session, number, action.name, arguments]), &mut call);
             let id = hex(&Sha256::digest(call.as_bytes()));
             arguments.insert(REQUEST_ID.to_owned(), id.into());
         }

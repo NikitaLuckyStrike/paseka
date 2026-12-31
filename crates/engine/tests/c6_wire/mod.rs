@@ -353,6 +353,15 @@ pub(crate) fn ended(socket: &Path, session: &str, turn: &str) -> TurnReport {
     report
 }
 
+/// `serve` against `fake` in `dir` with `engine.main_channel = "telegram"` and the config text
+/// `more` after it.
+pub(crate) fn serve(fake: &FakeGateway, dir: &Scratch, more: &str) -> Engine {
+    let path = config(&dir.0, fake.socket(), &dir.path("c6.sock"));
+    let base = fs::read_to_string(&path).unwrap();
+    fs::write(&path, format!("{base}main_channel = \"telegram\"\n{more}")).unwrap();
+    start(&dir.0, &path)
+}
+
 /// The owner's `prompt` on `channel`, run to its end.
 pub(crate) fn owner_turn(engine: &Engine, prompt: &str, channel: &str) -> TurnReport {
     let body = json!({"session": OWNER, "prompt": prompt, "channel": channel});
