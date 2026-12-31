@@ -13,7 +13,7 @@ use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use c6_wire::{Engine, OWNER, ended, start, submit, turn_events};
+use c6_wire::{Engine, OWNER, ended, submit, turn_events};
 use fake_gateway::{
     FakeGateway, Scratch, call, last_user_texts, text, text_step, tool_step, turns,
 };
@@ -90,15 +90,10 @@ fn serve(fake: &FakeGateway, dir: &Scratch, host: Option<&Path>) -> Engine {
 
 /// [`serve`] with the sections `more` at the end of the config.
 fn serve_with(fake: &FakeGateway, dir: &Scratch, host: Option<&Path>, more: &str) -> Engine {
-    let config = c6_wire::config(&dir.0, fake.socket(), &dir.path("c6.sock"));
-    let mut text = fs::read_to_string(&config).unwrap();
-    text.push_str("main_channel = \"telegram\"\n");
-    if let Some(socket) = host {
-        text = format!("{text}\n[plugins]\nsocket = \"{}\"\n", socket.display());
-    }
-    text.push_str(more);
-    fs::write(&config, text).unwrap();
-    start(&dir.0, &config)
+    let plugins = host.map_or_else(String::new, |socket| {
+        format!("\n[plugins]\nsocket = \"{}\"\n", socket.display())
+    });
+    c6_wire::serve(fake, dir, &format!("{plugins}{more}"))
 }
 
 /// The owner's `prompt` on `channel`, run to its end; its interim and final texts.

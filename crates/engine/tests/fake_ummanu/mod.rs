@@ -1,6 +1,7 @@
 //! A synthetic ummanu server for product owners on `tests/fake_mcp/`: it takes one bearer token,
-//! keeps no session and answers its reading tools as event streams, with the shapes of ummanu's
-//! `docs/operations/external-po.md`, from the [`Board`] a test sets. A test crate uses it with
+//! keeps no session and answers its tools as event streams, with the shapes and the refusals of
+//! ummanu's `docs/operations/external-po.md`, from the [`Board`] a test sets and its writes
+//! change; `record_owner_answer` it does not have. A test crate uses it with
 //! `mod fake_gateway; mod fake_mcp; mod fake_ummanu;`.
 
 #![allow(dead_code, reason = "each test crate uses its own part of the fake")]
@@ -20,8 +21,82 @@ pub(crate) const TOKEN: &str = "synthetic-po-token-5f1c9e";
 /// The items a listing holds when the call names no `limit`.
 const DEFAULT_LIMIT: usize = 50;
 
-/// Makes a tool's document from the board and the call's arguments.
-type Tool = fn(&Board, &Value) -> Value;
+/// The most characters of a `request_id`.
+const MAX_REQUEST_ID: usize = 200;
+
+/// Why a tool refused a call: the code and the message.
+type Refused = (&'static str, String);
+
+/// How a tool makes its document from the board and the call's arguments.
+#[derive(Clone, Copy)]
+enum Tool {
+    /// Always answers.
+    Listing(fn(&Board, &Value) -> Value),
+    /// Answers for the item its `ref` names.
+    Lookup(fn(&Board, &Value) -> Result<Value, Refused>),
+    /// Takes exactly these arguments besides `request_id`, changes the board and gives the `ref`
+    /// of its answer.
+    Write(
+        &'static [&'static str],
+        fn(&mut Board, &Value) -> Result<String, Refused>,
+    ),
+}
+
+/// Every tool of the fake.
+const TOOLS: [(&str, Tool); 11] = [
+    ("open_questions", Tool::Listing(open_questions)),
+    ("read_card", Tool::Lookup(read_card)),
+    ("read_sprint", Tool::Lookup(read_sprint)),
+    ("list_sprints", Tool::Listing(list_sprints)),
+    ("list_products", Tool::Listing(list_products)),
+    (
+        "answer_decision",
+        Tool::Write(&["ref", "decision", "how_to_verify"], answer_decision),
+    ),
+    (
+        "complete_operation",
+        Tool::Write(
+            &["ref", "what_was_done", "how_to_verify"],
+            complete_operation,
+        ),
+    ),
+    (
+        "hand_to_owner",
+        Tool::Write(&["ref", "reason"], hand_to_owner),
+    ),
+    ("comment", Tool::Write(&["ref", "text"], comment)),
+    (
+        "file_issue",
+        Tool::Write(
+            &["product", "kind", "priority", "title", "description"],
+            file_issue,
+        ),
+    ),
+    (
+        "open_sprint",
+        Tool::Write(
+            &[
+                "goal",
+                "definition_of_done",
+                "product",
+                "issues",
+                "projects",
+            ],
+            open_sprint,
+        ),
+    ),
+];
+
+/// One write the board recorded.
+#[derive(Debug, Clone)]
+pub(crate) struct Written {
+    /// The tool that made it.
+    pub(crate) tool: String,
+    /// Its arguments, `request_id` among them.
+    pub(crate) arguments: Value,
+    /// What it answered.
+    pub(crate) answer: Value,
+}
 
 /// What the fake's tools answer from.
 #[derive(Debug, Default)]
@@ -30,8 +105,14 @@ pub(crate) struct Board {
     pub(crate) products: Vec<Value>,
     /// Every sprint, newest first; [`sprint`] makes one.
     pub(crate) sprints: Vec<Value>,
-    /// The items of `open_questions`, the longest wait first.
+    /// The items of `open_questions`, the longest wait first; [`question`] makes one.
     pub(crate) questions: Vec<Value>,
+    /// The references of the settled cards.
+    pub(crate) settled: Vec<String>,
+    /// Every write recorded so far; a repeat of one adds nothing.
+    pub(crate) written: Vec<Written>,
+    /// Whether `po.executor` is not `external`, which refuses every write.
+    pub(crate) builtin_po: bool,
     /// The `code` and `message` every call fails with, when set.
     pub(crate) failure: Option<(String, String)>,
 }
@@ -54,6 +135,14 @@ pub(crate) fn sprint(number: u64, status: &str) -> Value {
            "progress": {"met": 1, "total": 2, "share": 0.5}})
 }
 
+/// The card `reference` of `kind` in the sprint `sprint`, which waits for the client and touches no
+/// production.
+pub(crate) fn question(reference: &str, kind: &str, sprint: Option<&str>) -> Value {
+    json!({"ref": reference, "kind": kind, "title": "Which provider?", "sprint": sprint,
+           "touches_production": "none", "waiting_since": "2030-01-02T03:04:05Z",
+           "waits_for": "client", "owner_answer_recorded": false})
+}
+
 /// The running fake.
 pub(crate) struct FakeUmmanu {
     /// The MCP server under it.
@@ -66,12 +155,7 @@ impl FakeUmmanu {
     /// A fake answering from `board`.
     pub(crate) fn start(board: Board) -> Self {
         let board = Arc::new(Mutex::new(board));
-        let tools: [(&str, Tool); 3] = [
-            ("open_questions", open_questions),
-            ("list_sprints", list_sprints),
-            ("list_products", list_products),
-        ];
-        let listed = tools.map(|(name, _)| json!({"name": name}));
+        let listed = TOOLS.map(|(name, _)| json!({"name": name}));
         let mut spec = Spec {
             capabilities: json!({"tools": {}}),
             bearer: Some(TOKEN.to_owned()),
@@ -79,15 +163,23 @@ impl FakeUmmanu {
             streams: true,
             ..Spec::new(listed.to_vec())
         };
-        for (name, answer) in tools {
+        for (name, tool) in TOOLS {
             let board = Arc::clone(&board);
             let made = move |arguments: &Value| {
-                let board = board.lock().expect("board");
-                match &board.failure {
-                    Some((code, message)) => {
-                        tool_result(&json!({"code": code, "message": message}), true)
+                let mut board = board.lock().expect("board");
+                if let Some((code, message)) = &board.failure {
+                    return failed(code, message);
+                }
+                let answer = match tool {
+                    Tool::Listing(answer) => Ok(answer(&board, arguments)),
+                    Tool::Lookup(answer) => answer(&board, arguments),
+                    Tool::Write(wanted, change) => {
+                        write(&mut board, (name, wanted), change, arguments)
                     }
-                    None => tool_result(&answer(&board, arguments), false),
+                };
+                match answer {
+                    Ok(document) => tool_result(&document, false),
+                    Err((code, message)) => failed(code, &message),
                 }
             };
             spec = spec.reply(name, Reply::Made(Arc::new(made)));
@@ -99,14 +191,18 @@ impl FakeUmmanu {
     }
 }
 
-/// A `paseka.toml` in `dir` with ummanu at `url` and an empty stash.
-pub(crate) fn config(dir: &Scratch, url: &str) -> PathBuf {
-    let path = dir.path("paseka.toml");
-    let text = format!(
+/// The config tables of ummanu at `url` and of a stash in `dir`, empty until [`save_token`].
+pub(crate) fn tables(dir: &Scratch, url: &str) -> String {
+    format!(
         "[ummanu]\nurl = \"{url}\"\n[stash]\ndir = \"{}\"\n",
         dir.path("stash").display()
-    );
-    fs::write(&path, text).expect("write the config");
+    )
+}
+
+/// A `paseka.toml` in `dir` with only the [`tables`] of `url`.
+pub(crate) fn config(dir: &Scratch, url: &str) -> PathBuf {
+    let path = dir.path("paseka.toml");
+    fs::write(&path, tables(dir, url)).expect("write the config");
     path
 }
 
@@ -120,6 +216,19 @@ pub(crate) fn save_token(dir: &Scratch, token: &str) {
     Store::new(dir.path("stash"))
         .put(&secret, 1)
         .expect("put the token");
+}
+
+/// Asserts that `line` holds every one of `parts`.
+#[track_caller]
+pub(crate) fn assert_says(line: &str, parts: &[&str]) {
+    for part in parts {
+        assert!(line.contains(part), "no {part:?} in {line:?}");
+    }
+}
+
+/// The tool error `code` with `message`.
+fn failed(code: &str, message: &str) -> Value {
+    tool_result(&json!({"code": code, "message": message}), true)
 }
 
 /// The result of a tool call that answers `document`.
@@ -170,4 +279,218 @@ fn cut(items: &[Value], arguments: &Value) -> (Vec<Value>, usize) {
     });
     let kept = items.len().min(limit);
     (items[..kept].to_vec(), items.len() - kept)
+}
+
+/// The value of the string argument `name`, empty when it is no string.
+fn text<'a>(arguments: &'a Value, name: &str) -> &'a str {
+    arguments[name].as_str().unwrap_or_default()
+}
+
+/// The item of `items` with the reference `wanted`.
+fn found<'a>(items: &'a [Value], wanted: &str) -> Result<&'a Value, Refused> {
+    items
+        .iter()
+        .find(|item| item["ref"] == wanted)
+        .ok_or_else(|| ("not_found", format!("no {wanted}")))
+}
+
+fn read_card(board: &Board, arguments: &Value) -> Result<Value, Refused> {
+    let wanted = text(arguments, "ref");
+    if board.settled.iter().any(|settled| settled == wanted) {
+        return Ok(json!({"ref": wanted, "state": "Done"}));
+    }
+    let mut card = found(&board.questions, wanted)?.clone();
+    card["state"] = "In progress".into();
+    Ok(card)
+}
+
+fn read_sprint(board: &Board, arguments: &Value) -> Result<Value, Refused> {
+    found(&board.sprints, text(arguments, "ref")).cloned()
+}
+
+/// The answer of the write `tool`, which takes the arguments `wanted`, after `change` made it: the
+/// first answer again for a repeat of its `request_id`.
+fn write(
+    board: &mut Board,
+    (tool, wanted): (&str, &[&str]),
+    change: fn(&mut Board, &Value) -> Result<String, Refused>,
+    arguments: &Value,
+) -> Result<Value, Refused> {
+    if board.builtin_po {
+        return Err(("forbidden", "po.executor is not external".to_owned()));
+    }
+    check_arguments(wanted, arguments)?;
+    let id = &arguments["request_id"];
+    let earlier = board
+        .written
+        .iter()
+        .find(|w| w.arguments["request_id"] == *id);
+    if let Some(earlier) = earlier {
+        return if earlier.tool == tool && earlier.arguments == *arguments {
+            Ok(earlier.answer.clone())
+        } else {
+            let message = "request_id already recorded another write";
+            Err(("conflict", message.to_owned()))
+        };
+    }
+    let reference = change(board, arguments)?;
+    let event = format!("event-{}", board.written.len() + 1);
+    let answer = json!({"ref": reference, "action": tool, "event_id": event});
+    board.written.push(Written {
+        tool: tool.to_owned(),
+        arguments: arguments.clone(),
+        answer: answer.clone(),
+    });
+    Ok(answer)
+}
+
+/// Refuses `arguments` that are not exactly `wanted` and a `request_id`, or that hold an empty one.
+fn check_arguments(wanted: &[&str], arguments: &Value) -> Result<(), Refused> {
+    let given = arguments.as_object().expect("arguments");
+    for name in wanted.iter().chain(&["request_id"]) {
+        let filled = match given.get(*name) {
+            Some(Value::String(text)) => !text.is_empty(),
+            Some(Value::Array(items)) => !items.is_empty(),
+            _ => false,
+        };
+        if !filled {
+            return Err(("validation", format!("{name} is missing or empty")));
+        }
+    }
+    if let Some(name) = given
+        .keys()
+        .find(|name| *name != "request_id" && !wanted.contains(&name.as_str()))
+    {
+        return Err(("validation", format!("unknown argument {name}")));
+    }
+    if text(arguments, "request_id").chars().count() > MAX_REQUEST_ID {
+        return Err(("validation", "request_id is too long".to_owned()));
+    }
+    Ok(())
+}
+
+/// The place among the questions of the card `ref` names.
+fn waiting(board: &Board, arguments: &Value) -> Result<usize, Refused> {
+    let wanted = text(arguments, "ref");
+    if board.settled.iter().any(|settled| settled == wanted) {
+        return Err(("conflict", format!("{wanted} is already settled")));
+    }
+    board
+        .questions
+        .iter()
+        .position(|card| card["ref"] == wanted)
+        .ok_or_else(|| ("not_found", format!("no {wanted}")))
+}
+
+/// Moves the card of `kind` that `ref` names to the settled ones.
+fn settle(board: &mut Board, arguments: &Value, kind: &str) -> Result<String, Refused> {
+    let at = waiting(board, arguments)?;
+    let card = &board.questions[at];
+    if card["kind"] != kind {
+        return Err(("validation", format!("the card is no {kind}")));
+    }
+    if card["waits_for"] == "owner" {
+        return Err(("forbidden", "the card waits for the owner".to_owned()));
+    }
+    if kind == "operation" && !production_allowed(board, card) {
+        let message = "the sprint does not allow this production";
+        return Err(("forbidden", message.to_owned()));
+    }
+    board.questions.remove(at);
+    let reference = text(arguments, "ref").to_owned();
+    board.settled.push(reference.clone());
+    Ok(reference)
+}
+
+/// Whether the operation `card` may be completed on the production it names.
+fn production_allowed(board: &Board, card: &Value) -> bool {
+    let production = &card["touches_production"];
+    let allowed = found(&board.sprints, text(card, "sprint"))
+        .ok()
+        .and_then(|sprint| sprint["allowed_productions"].as_array());
+    *production == "none"
+        || card["owner_answer_recorded"] == true
+        || (production.is_string() && allowed.is_some_and(|allowed| allowed.contains(production)))
+}
+
+fn answer_decision(board: &mut Board, arguments: &Value) -> Result<String, Refused> {
+    settle(board, arguments, "decision")
+}
+
+fn complete_operation(board: &mut Board, arguments: &Value) -> Result<String, Refused> {
+    settle(board, arguments, "operation")
+}
+
+fn hand_to_owner(board: &mut Board, arguments: &Value) -> Result<String, Refused> {
+    let at = waiting(board, arguments)?;
+    let card = &mut board.questions[at];
+    if card["waits_for"] == "owner" {
+        return Err((
+            "conflict",
+            "the card already waits for the owner".to_owned(),
+        ));
+    }
+    card["waits_for"] = "owner".into();
+    card["owner_answer_recorded"] = false.into();
+    Ok(text(arguments, "ref").to_owned())
+}
+
+fn comment(board: &mut Board, arguments: &Value) -> Result<String, Refused> {
+    let wanted = text(arguments, "ref");
+    if !board.settled.iter().any(|settled| settled == wanted) {
+        found(&board.questions, wanted).or_else(|_| found(&board.sprints, wanted))?;
+    }
+    Ok(wanted.to_owned())
+}
+
+fn file_issue(board: &mut Board, arguments: &Value) -> Result<String, Refused> {
+    let (kind, priority) = (text(arguments, "kind"), text(arguments, "priority"));
+    if !["bug", "feature", "question", "improvement"].contains(&kind)
+        || !["P0", "P1", "P2", "P3"].contains(&priority)
+    {
+        return Err(("validation", "no such kind or priority".to_owned()));
+    }
+    found(&board.products, text(arguments, "product"))?;
+    let reference = format!("issue:{}", 100 + board.written.len());
+    let issue = json!({"ref": reference, "title": arguments["title"], "kind": kind,
+                       "priority": priority});
+    for product in &mut board.products {
+        if product["ref"] == arguments["product"] {
+            let issues = product["issues"].as_array_mut().expect("issues");
+            issues.push(issue.clone());
+        }
+    }
+    Ok(reference)
+}
+
+fn open_sprint(board: &mut Board, arguments: &Value) -> Result<String, Refused> {
+    let product = found(&board.products, text(arguments, "product"))?;
+    let listed = |name: &str| arguments[name].as_array().cloned().unwrap_or_default();
+    let issues = product["issues"].as_array().expect("issues");
+    if let Some(issue) = listed("issues")
+        .iter()
+        .find(|issue| !issues.iter().any(|open| open["ref"] == **issue))
+    {
+        return Err(("validation", format!("{issue} is no open issue of it")));
+    }
+    let registered = product["projects"].as_array().expect("projects");
+    for project in listed("projects") {
+        if !registered.contains(&project) {
+            return Err(("validation", format!("{project} is not registered")));
+        }
+        let held = |sprint: &Value| {
+            let projects = sprint["projects"].as_array();
+            sprint["status"] == "open" && projects.is_some_and(|held| held.contains(&project))
+        };
+        if board.sprints.iter().any(held) {
+            let message = format!("another open sprint holds {project}");
+            return Err(("conflict", message));
+        }
+    }
+    let number = 100 + board.written.len() as u64;
+    let mut opened = sprint(number, "open");
+    opened["goal"] = arguments["goal"].clone();
+    opened["projects"] = arguments["projects"].clone();
+    board.sprints.insert(0, opened);
+    Ok(format!("sprint:{number}"))
 }

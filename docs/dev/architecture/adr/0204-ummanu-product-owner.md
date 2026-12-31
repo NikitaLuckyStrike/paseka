@@ -23,8 +23,8 @@ whether ummanu runs or not.
 
 ## Decision
 
-Paseka is an ordinary client of that server and uses nothing the page does not describe. Sections 1
-and 2 are implemented as far as each says; sections 3 to 6 bind the later parts of the integration.
+Paseka is an ordinary client of that server and uses nothing the page does not describe. Each section
+says what of it is implemented; the rest binds the later parts of the integration.
 
 ### 1. One switch
 
@@ -40,7 +40,7 @@ token: the owner sends it with `/secret`. Implemented.
 
 `paseka-ummanu` is the only new process, a binary of the `paseka-engine` package (module `ummanu`),
 released and installed beside `paseka-engine`, static and at most 2,097,152 bytes. The engine's binary
-links none of it.
+shares the settings, the client and the lines that explain a refusal, and never runs the check.
 
 - `paseka-ummanu check [--config PATH]` reads the token from the stash, calls `list_products` and
   `list_sprints` on one session within 10 s in all and prints one line on stdout with the address and
@@ -58,20 +58,36 @@ links none of it.
 ### 3. Where a question is answered
 
 A question that waits for the client is answered in a background session of the engine, one session key
-per sprint, started over C6 `submit_turn` with no channel. So it is never a turn of the owner's chat,
-and its text reaches no chat. Not implemented.
+per sprint and one for the cards without a sprint, started over C6 `submit_turn` with no channel. So it
+is never a turn of the owner's chat, and its text reaches no chat. `ummanu::session_key` makes the key and
+`ummanu::is_sprint_session` recognises it, which gives the session its actions of section 4. Implemented
+but the start of the session.
 
 ### 4. How the engine reaches ummanu
 
-The engine offers ummanu through one tool of its own, which connects only when it is called. ummanu is
-never listed in `engine.mcp_servers`: every turn waits for those servers to connect, and a chat turn
-must not depend on ummanu. Not implemented.
+The engine offers ummanu through one tool of its own, `ummanu`, which every turn has and which connects
+only when it is called. ummanu is never listed in `engine.mcp_servers`: every turn waits for those
+servers to connect, and a chat turn must not depend on ummanu. Implemented:
+
+- The input is an `action`, the name of a tool of ummanu's server, and its `arguments`.
+- The tool refuses an action the turn may not use before it connects. Every turn may use
+  `open_questions`, `read_card`, `read_sprint`, `list_sprints` and `list_products`. A top-level owner
+  turn and a turn of a sprint's session may also use `answer_decision`, `complete_operation`,
+  `hand_to_owner`, `comment` and `file_issue`.
+- The engine makes the `request_id` of a write from the session, the turn, the action and the arguments,
+  so a call repeated in its turn is carried out once. After a lost answer, `backend_unavailable` or
+  `internal_error` the error tells the model to repeat the call.
+- A call takes at most 15 s, the closing of its session included, and ends when the turn is interrupted.
+  A write without an answer says that its outcome is unknown and which action shows it.
+- Every answer is framed as untrusted data, and the token is in no result.
 
 ### 5. The owner's words
 
-Only a top-level owner turn may open a sprint or pass on the owner's answer. The quotation must be
-verbatim words of the owner's message, which the engine checks, and the engine fills the message
-reference itself. Not implemented.
+Only a top-level owner turn may open a sprint, with the action `open_sprint`. Implemented.
+
+Only a top-level owner turn may pass on the owner's answer. The quotation must be verbatim words of the
+owner's message, which the engine checks, and the engine fills the message reference itself. Not
+implemented: the tool has no `record_owner_answer` and its description says so.
 
 ### 6. What reaches the chat
 

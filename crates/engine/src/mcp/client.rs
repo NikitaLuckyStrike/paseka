@@ -455,23 +455,29 @@ impl Session {
         Ok(all)
     }
 
-    /// Ends the session on the server with `DELETE`, if it has an id; a failure is not reported.
-    pub(crate) fn close(&self) {
+    /// Ends the session on the server with `DELETE`, if it has an id, within `deadline` and 10 s;
+    /// `interrupt` ends the wait and, fired before, sends nothing. A failure is not reported.
+    pub(crate) fn close(&self, deadline: Option<Instant>, interrupt: Option<&Interrupt>) {
         const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
-        if self.id.is_none() {
+        if self.id.is_none() || interrupt.is_some_and(Interrupt::is_interrupted) {
             return;
         }
-        let deadline = Instant::now() + SHUTDOWN_TIMEOUT;
+        let limit = Instant::now() + SHUTDOWN_TIMEOUT;
+        let deadline = Some(deadline.map_or(limit, |d| d.min(limit)));
         let headers = self.mcp_headers();
         let exchange = Exchange {
             method: "DELETE",
             headers: &headers,
             body: b"",
         };
-        if let Ok((mut conn, _)) = self.send(&exchange, Some(deadline), self.connect_timeout, None)
+        if let Ok((mut conn, running)) =
+            self.send(&exchange, deadline, self.connect_timeout, interrupt)
         {
             // The status is informative only.
             let _ = conn.head();
+            if let (Some(interrupt), Some(running)) = (interrupt, &running) {
+                interrupt.detach_socket(running);
+            }
         }
     }
 
@@ -752,11 +758,12 @@ impl Session {
         Ok((conn, running))
     }
 
-    /// A stream to the first address that accepts within `limit`.
+    /// A stream to the first address that accepts within `limit` and what is left of `deadline`.
     fn connect(&self, limit: Duration, deadline: Option<Instant>) -> Result<TcpStream, Failure> {
         let mut last = None;
         for addr in &self.endpoint.addrs {
-            match TcpStream::connect_timeout(addr, limit) {
+            let left = deadline.map_or(limit, |d| d.saturating_duration_since(Instant::now()));
+            match TcpStream::connect_timeout(addr, limit.min(left)) {
                 Ok(stream) => return Ok(stream),
                 Err(e) => last = Some(e),
             }

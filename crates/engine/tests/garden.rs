@@ -13,7 +13,7 @@ mod real_garden;
 use std::fs;
 use std::time::{Duration, Instant};
 
-use fake_gateway::{FakeGateway, Scratch, json_bytes};
+use fake_gateway::{FakeGateway, Scratch, error, json_bytes};
 use paseka_engine::garden::{self, DEFAULT_POINTERS_DEADLINE};
 use paseka_engine::policy::Origin;
 use paseka_engine::prompt::garden::{CoreProfile, recall, recall_query, with_core_block};
@@ -101,12 +101,6 @@ fn call(fake: &FakeGateway, origin: Origin, name: &str, input: Value) -> Output 
 fn ok(out: &Output) -> Value {
     assert!(!out.is_error, "{}", out.content);
     serde_json::from_str(&out.content).unwrap()
-}
-
-fn error(out: &Output) -> String {
-    assert!(out.is_error, "{}", out.content);
-    let body: Value = serde_json::from_str(&out.content).unwrap();
-    body["error"].as_str().unwrap().to_owned()
 }
 
 #[test]

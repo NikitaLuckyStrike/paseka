@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use fake_gateway::{FakeGateway, Scratch, json_bytes, text_block};
+use fake_gateway::{FakeGateway, Scratch, error, json_bytes, text_block};
 use journal_turns::{append_turn, find, text};
 use paseka_engine::agent::{Ended, Outcome};
 use paseka_engine::journal::search::{MessageRole, Search, Sort};
@@ -268,12 +268,6 @@ impl History {
 
 fn answer(out: &Output) -> Value {
     serde_json::from_str(&out.content).unwrap()
-}
-
-/// The text of an error answer.
-fn error(out: &Output) -> String {
-    assert!(out.is_error, "{}", out.content);
-    answer(out)["error"].as_str().unwrap().to_owned()
 }
 
 /// A garden session with messages 1 and 2 and a side session with messages 3 and 4, all
