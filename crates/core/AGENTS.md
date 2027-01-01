@@ -308,7 +308,9 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   nothing personal), built in with `include_str!` (a unit test keeps `FILES` equal to the
   tree), written by `paseka-plugins serve` at its start into `core/` of `engine.skills_dir` with
   mode 0444 through a temporary file and a rename; the layer's manifest `.paseka-core.manifest`
-  bounds what a later release removes, and no other file of the layer is touched. The lint of a
+  bounds what a later start removes, and no other file of the layer is touched. `ummanu-sprints` is
+  written only while `ummanu.url` is set (`Settings::ummanu`, the argument of `core_skills::sync`),
+  and a start without it removes the skill. The lint of a
   skill (`plugins/skill_lint.rs`, ported, ADR-0195 section 4) runs in CI on every shipped skill in
   `tests/skills_lint.rs`; an error there fails the build, a warning is printed.
 - The skills' curator (`plugins/skill_curator.rs`, ported, ADR-0195 section 3) changes only the

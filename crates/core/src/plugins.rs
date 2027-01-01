@@ -72,6 +72,8 @@ pub struct Settings {
     /// `garden.socket`: the garden whose dated facts answer the calendar's important days
     /// (C7 `dated`, ADR-0190); none when the key is unset, and then the layer stays unanswered.
     pub garden: Option<PathBuf>,
+    /// Whether `ummanu.url` is set, which alone turns the integration with ummanu on (ADR-0204).
+    pub ummanu: bool,
 }
 
 fn optional(config: &Config, key: &str) -> Result<Option<String>, String> {
@@ -225,6 +227,7 @@ impl Settings {
             inbox,
             stash,
             garden,
+            ummanu: optional(config, "ummanu.url")?.is_some(),
         })
     }
 }
