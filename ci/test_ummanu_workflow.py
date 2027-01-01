@@ -12,13 +12,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import matrix_if_lint  # noqa: E402
 import ummanu_run  # noqa: E402
 
+WORKFLOWS = ummanu_run.ROOT / ".github/workflows"
 TEXT = "".join(
-    line for line in (ummanu_run.ROOT / ".github/workflows/ummanu.yml").read_text(
+    line for line in (WORKFLOWS / "ummanu.yml").read_text(
         encoding="utf-8").splitlines(keepends=True) if not line.lstrip().startswith("#"))
 JOBS = {name: "\n".join(body) for name, _, body, _ in matrix_if_lint.jobs(TEXT)}
 JOB = JOBS["real-model"]
 STEPS = re.split(r"(?m)^      - ", JOB)[1:]
-SECRET = "${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}"
+SECRET_NAME = "UMMANU_LIVE_CLAUDE_TOKEN"
+SECRET = f"${{{{ secrets.{SECRET_NAME} }}}}"
 
 
 def keys(block, indent):
@@ -42,6 +44,11 @@ class RealModel(unittest.TestCase):
             with self.subTest(name):
                 self.assertNotIn(name, rest)
 
+    def test_no_other_workflow_names_the_secret(self):
+        named = [path.name for path in sorted(WORKFLOWS.iterdir())
+                 if SECRET_NAME in path.read_text(encoding="utf-8").upper()]
+        self.assertEqual(named, ["ummanu.yml"])
+
     def test_only_the_step_of_the_scenario_gets_the_secret(self):
         [scenario] = [step for step in STEPS if "ci/ummanu_run.py --real-model" in step]
         self.assertEqual(keys(scenario, 10)[ummanu_run.TOKEN_ENV], SECRET)
@@ -49,7 +56,7 @@ class RealModel(unittest.TestCase):
         self.assertEqual(JOB.count("secrets"), 2, "the scenario's and the question whether it is there")
 
     def test_the_first_step_fails_without_the_secret(self):
-        self.assertEqual(keys(STEPS[0], 10)["HAS_TOKEN"], "${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}")
+        self.assertEqual(keys(STEPS[0], 10)["HAS_TOKEN"], f"${{{{ secrets.{SECRET_NAME} != '' }}}}")
         script = textwrap.dedent(STEPS[0].split("run: |\n")[1])
         for has, status in (("false", 1), ("true", 0)):
             with self.subTest(has):
