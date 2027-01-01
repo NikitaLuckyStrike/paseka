@@ -1,12 +1,14 @@
 //! A synthetic ummanu server for product owners on `tests/fake_mcp/`: it takes one bearer token,
 //! keeps no session and answers its tools as event streams, with the shapes and the refusals of
 //! ummanu's `docs/operations/external-po.md`, from the [`Board`] a test sets and its writes
-//! change. A test crate uses it with `mod fake_gateway; mod fake_mcp; mod fake_ummanu;`.
+//! change; and the run of a built program against it. A test crate uses it with
+//! `mod fake_gateway; mod fake_mcp; mod fake_ummanu;`.
 
 #![allow(dead_code, reason = "each test crate uses its own part of the fake")]
 
 use std::fs;
 use std::path::PathBuf;
+use std::process::Command;
 use std::sync::{Arc, Mutex};
 
 use paseka_stash::{Secret, Store};
@@ -242,6 +244,34 @@ pub(crate) fn assert_says(line: &str, parts: &[&str]) {
     for part in parts {
         assert!(line.contains(part), "no {part:?} in {line:?}");
     }
+}
+
+/// The exit status, stdout and stderr of a program that ended.
+pub(crate) type Exited = (i32, String, String);
+
+/// Runs `command` to its end; neither output may hold [`TOKEN`].
+#[track_caller]
+pub(crate) fn run_to_end(command: &mut Command) -> Exited {
+    let out = command.output().expect("run the command");
+    let stdout = String::from_utf8(out.stdout).expect("stdout");
+    let stderr = String::from_utf8(out.stderr).expect("stderr");
+    assert!(!format!("{stdout}{stderr}").contains(TOKEN));
+    (out.status.code().expect("an exit status"), stdout, stderr)
+}
+
+/// The one line on stderr of a program that has to exit `wanted` with an empty stdout.
+#[track_caller]
+pub(crate) fn assert_refused((code, stdout, stderr): Exited, wanted: i32) -> String {
+    assert_eq!((code, stdout.as_str()), (wanted, ""), "{stderr}");
+    assert_eq!(stderr.lines().count(), 1, "{stderr}");
+    stderr
+}
+
+/// The stdout of a program that has to exit 0 with an empty stderr.
+#[track_caller]
+pub(crate) fn assert_passed((code, stdout, stderr): Exited) -> String {
+    assert_eq!((code, stderr.as_str()), (0, ""), "{stdout}");
+    stdout
 }
 
 /// The tool error `code` with `message`.

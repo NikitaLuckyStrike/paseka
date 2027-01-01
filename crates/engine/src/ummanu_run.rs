@@ -1,9 +1,9 @@
 //! One look at ummanu's board (ADR-0204 sections 2 and 3), an owner-designed addition, not a port:
 //! `paseka-ummanu run` reads `open_questions` and has the engine work on those that wait for the
 //! client, one turn without a channel in the session of each sprint ([`session_key`]).
+//! [`register`] makes the hive series that starts it.
 
 use std::ffi::OsString;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -12,8 +12,9 @@ use serde_json::{Value, json};
 use crate::c6;
 use crate::config::{self, Config};
 use crate::gateway::Client;
+use crate::hive_series::{HiveCli, Keeper, Registered, Series};
 use crate::journal::search::EVENT_PREFIX;
-use crate::journal::{replace_file, unix_now};
+use crate::journal::{read_state, replace_file, unix_now};
 use crate::mcp::{Connection, Refusal};
 use crate::tools::{Interrupt, UMMANU};
 use crate::ummanu::{self, session_key, tool_error};
@@ -24,8 +25,23 @@ use crate::wire::c6::{SessionStatus, SubmitTurnResponse};
 pub const FILE: &str = "ummanu_run.json";
 /// The version of [`FILE`]'s shape.
 const VERSION: u64 = 1;
-/// Seconds after a start when a question that still waits starts a turn again.
-const AGAIN: i64 = 1_200;
+/// The file in the directory of `engine.journal` that keeps the run's series; a run never writes it.
+pub const SERIES_FILE: &str = "ummanu_series.json";
+/// The version of [`SERIES_FILE`]'s shape.
+const SERIES_VERSION: u64 = 1;
+/// The card of the run's series. Its time limit is twice the 60 s a run takes at most.
+const SERIES: Series = Series {
+    actor: "paseka-ummanu",
+    title: "The run over ummanu's questions",
+    goal: "Run paseka-ummanu once: it has the assistant work on the questions of ummanu's board.",
+    source: "paseka:ummanu",
+    script_timeout: 120,
+};
+/// The series' default schedule: every ten minutes.
+pub const DEFAULT_CRON: &str = "*/10 * * * *";
+/// Seconds after a start when a question that still waits starts a turn again: two runs of
+/// [`DEFAULT_CRON`] less a minute, since the second of them may begin a little early.
+const AGAIN: i64 = 1_140;
 /// Most turns started for one wait of a question.
 const MAX_STARTS: u64 = 3;
 /// Longest the read of the board takes, the closing of its session included.
@@ -407,16 +423,9 @@ fn record(starts: &mut Vec<Start>, question: &Question, now: i64) {
 
 /// The entries of the state file at `path`, none when it is absent.
 fn load(path: &Path) -> Result<Vec<Start>, String> {
-    let bytes = match std::fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(format!("{}: {e}", path.display())),
+    let Some(held) = read_state(path, VERSION)? else {
+        return Ok(Vec::new());
     };
-    let held: Value =
-        serde_json::from_slice(&bytes).map_err(|_| format!("{}: not JSON", path.display()))?;
-    if held["version"].as_u64() != Some(VERSION) {
-        return Err(format!("{}: not version {VERSION}", path.display()));
-    }
     held["questions"]
         .as_array()
         .and_then(|entries| entries.iter().map(Start::read).collect())
@@ -430,4 +439,50 @@ fn store(path: &Path, starts: &[Start]) -> Result<(), String> {
     let dir = path.parent().unwrap_or(Path::new(""));
     replace_file(dir, FILE, format!("{state}\n").as_bytes())
         .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// [`SERIES_FILE`] in this directory.
+struct SeriesFile<'a>(&'a Path);
+
+impl Keeper for SeriesFile<'_> {
+    fn load(&self) -> Result<Registered, String> {
+        let path = self.0.join(SERIES_FILE);
+        match read_state(&path, SERIES_VERSION)? {
+            Some(state) => Registered::read(&state, &path),
+            None => Ok(Registered::default()),
+        }
+    }
+
+    fn keep(&self, registered: &Registered) -> Result<(), String> {
+        let state = json!({"version": SERIES_VERSION, "series": registered.card,
+                           "stopped": registered.stopped, "cron": registered.cron});
+        replace_file(self.0, SERIES_FILE, format!("{state}\n").as_bytes())
+            .map_err(|e| format!("{}: {e}", self.0.join(SERIES_FILE).display()))
+    }
+}
+
+/// Whether [`SERIES_FILE`] of `dir` names a series.
+///
+/// # Errors
+/// [`SERIES_FILE`] cannot be read.
+pub fn has_series(dir: &Path) -> Result<bool, String> {
+    Ok(SeriesFile(dir).load()?.card.is_some())
+}
+
+/// The hive's series that runs `script` on `cron`, made through `cli` unless [`SERIES_FILE`] of
+/// `dir` names one on that schedule; its card id. One on another schedule is stopped and replaced.
+///
+/// # Errors
+/// [`SERIES_FILE`] cannot be read or written, or the CLI failed or answered no card id.
+pub fn register(cli: &HiveCli, dir: &Path, script: &Path, cron: &str) -> Result<String, String> {
+    SERIES.register(cli, &SeriesFile(dir), script, cron)
+}
+
+/// Stops the series [`SERIES_FILE`] of `dir` names through `cli` and forgets it; the stopped card,
+/// none when no series is kept. A card the hive does not know counts as stopped.
+///
+/// # Errors
+/// [`SERIES_FILE`] cannot be read or written, or the CLI failed for another reason.
+pub fn unregister(cli: &HiveCli, dir: &Path) -> Result<Option<String>, String> {
+    SERIES.unregister(cli, &SeriesFile(dir))
 }
