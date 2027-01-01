@@ -80,6 +80,7 @@ pub(crate) fn settings_in(root: &Path) -> Settings {
         inbox: None,
         stash: None,
         garden: None,
+        ummanu: false,
     }
 }
 

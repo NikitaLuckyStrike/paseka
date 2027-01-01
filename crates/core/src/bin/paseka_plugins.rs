@@ -202,7 +202,7 @@ fn serve(flag: Option<&Path>) -> ExitCode {
     // The core's skills, read-only in their own layer, before the engine may list them (ADR-0195
     // section 1); a failure is said and the host serves on.
     if let Some(dir) = &host.settings().skills_dir {
-        match core_skills::sync(dir) {
+        match core_skills::sync(dir, host.settings().ummanu) {
             Ok(synced) if synced != core_skills::Synced::default() => say(&format!(
                 "core skills: {} written, {} removed in {}",
                 synced.written,

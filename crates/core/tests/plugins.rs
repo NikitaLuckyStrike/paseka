@@ -30,7 +30,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use common::inbox::{inbox_event, serve_inbox};
-use common::packages::{settings_in, write_package};
+use common::packages::{self, settings_in, write_package};
 use common::{client_request, day_start_before, turned_on_before_today, waking_at};
 use paseka_contracts::generated::c12::{DataType, Face, RefusalCode, SettingType, ViewKind};
 use paseka_contracts::plugin_client::{
@@ -1297,6 +1297,26 @@ fn the_daemon_serves_the_same_totals_over_mcp_and_the_client_socket() {
         listed.lines().any(|l| l.starts_with("fake 0.1.0 off")),
         "{listed}"
     );
+}
+
+/// The daemon writes the core's skills before its ready line.
+#[test]
+fn a_start_with_ummanu_set_brings_its_skill_and_one_without_takes_it_away() {
+    let scratch = common::Scratch::new();
+    let config = packages::config(&scratch);
+    let core = scratch.0.join("skills/core");
+    let off = format!(
+        "{}listen = \"127.0.0.1:0\"\n\n[engine]\nskills_dir = \"{}\"\n",
+        fs::read_to_string(&config).unwrap(),
+        scratch.0.join("skills").display()
+    );
+    let on = format!("{off}\n[ummanu]\nurl = \"http://127.0.0.1:8078/mcp\"\n");
+    for (text, shipped) in [(&on, true), (&off, false)] {
+        fs::write(&config, text).unwrap();
+        let _daemon = serve_daemon(&config);
+        assert_eq!(core.join("ummanu-sprints").exists(), shipped);
+        assert!(core.join("outbound-writing/SKILL.md").exists());
+    }
 }
 
 /// A stand-in for the hive's CLI: it appends its arguments to `$HIVE_CONFIG.log`, answers
