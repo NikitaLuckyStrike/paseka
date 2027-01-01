@@ -272,7 +272,7 @@ fn interrupt_on_signals(interrupt: &Interrupt) -> io::Result<()> {
 
 /// A command with the config path it names.
 enum Command {
-    Run(Run, Option<PathBuf>),
+    Run(Box<Run>, Option<PathBuf>),
     Serve(Option<PathBuf>),
     Night(night::Options, Option<PathBuf>),
     MergePass(night::Pass, Option<PathBuf>),
@@ -354,7 +354,7 @@ fn parse(args: Vec<OsString>) -> Option<Command> {
         stt_ms: None,
         background: None,
     };
-    Some(Command::Run(run, config.map(PathBuf::from)))
+    Some(Command::Run(Box::new(run), config.map(PathBuf::from)))
 }
 
 /// `turn [--config PATH] VERB JOB [--json]`; `None` is a usage error. Any verb parses: the
