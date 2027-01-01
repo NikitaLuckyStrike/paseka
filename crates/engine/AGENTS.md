@@ -237,16 +237,20 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   3) is an owner-designed addition, not a port; `paseka-engine` never calls it. It starts turns over C6
   in the sessions of `ummanu::session_key` and keeps what it started in `ummanu_run.json`. `RULES` is
   the whole input but the list of `Question::shown`: never add a text of the board to it. `Stop` alone
-  says what exits 0, and a `Stop` ends one `Part` of the run, never the other. Its deadlines together
-  stay under 60 s. A C6 call of a program of this package goes through `c6::call`. `register` and
+  says what exits 0, and a `Stop` ends one `Part` of the run, never another. Its deadlines together
+  stay under 60 s. A part keeps its state in a `StateFile` of its own. A C6 call of a program of this package goes through `c6::call`. `register` and
   `unregister` keep its series in `ummanu_series.json`, which a run never writes. Tests:
   `tests/ummanu_run.rs`, the binary against `tests/fake_ummanu/` and a real `serve`, and
   `tests/ummanu_series.rs`.
 - The owner's part of that run (`src/ummanu_owner.rs`, ADR-0204 section 6) gives each handover once to
-  `paseka-inbox sprint-event` beside the binary and keeps what the inbox took in `ummanu_owner.json`. A
-  card's title and reason go into the event only. Tests: `tests/ummanu_owner.rs`. A test with a question
-  for the owner on the board runs the copy of `tests/ummanu_world/` with its scripted `paseka-inbox`,
-  never the binary in `target/`, which a real `paseka-inbox` may lie beside.
+  the owner inbox and keeps what the inbox took in `ummanu_owner.json`. The part of the sprints
+  (`src/ummanu_sprints.rs`) follows the sprints seen open in `ummanu_sprints.json` and gives each end and
+  each stall of 6 hours once. Both publish only through `Inbox` (`src/ummanu_inbox.rs`), which runs
+  `paseka-inbox sprint-event` beside the binary and holds the end of their time. A card's title and reason
+  and a sprint's goal go into the event only, and no other text of a sprint leaves the board. Tests:
+  `tests/ummanu_owner.rs`, `tests/ummanu_sprints.rs`. A test whose board gives an event runs the copy of
+  `tests/ummanu_world/` with its scripted `paseka-inbox`, never the binary in `target/`, which a real
+  `paseka-inbox` may lie beside.
 - A hive series that runs a program of this package (`src/hive_series.rs`, ADR-0189 section 11,
   ADR-0204 section 2) is made and stopped only through `hive_series::Series`; the program gives its
   card's texts and a `Keeper`, the file that keeps the series. The hive starts a script with no

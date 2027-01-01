@@ -45,8 +45,10 @@ pub mod tools;
 pub mod trace;
 pub mod turn_tokens;
 pub mod ummanu;
+mod ummanu_inbox;
 pub mod ummanu_owner;
 pub mod ummanu_run;
+pub mod ummanu_sprints;
 #[cfg(feature = "web")]
 pub mod web;
 pub mod weekly_limit;

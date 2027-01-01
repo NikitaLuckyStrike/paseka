@@ -1,7 +1,7 @@
 //! What `paseka-ummanu run` does with the questions of ummanu's board that wait for the owner
 //! (ADR-0204 sections 2 and 6): the event each handover gives `paseka-inbox`, how often, and what
-//! the two parts of a run do when the other one fails. Also that a turn of a sprint's session asks
-//! the garden nothing.
+//! this part and that of the turns do when the other one fails. Also that a turn of a sprint's
+//! session asks the garden nothing.
 
 #![allow(missing_docs, clippy::unwrap_used)]
 
@@ -12,10 +12,8 @@ mod fake_mcp;
 mod fake_ummanu;
 mod ummanu_world;
 
-use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::symlink;
-use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -25,7 +23,7 @@ use fake_ummanu::{assert_passed, assert_says, handed, question, run_to_end};
 use paseka_engine::ummanu::session_key;
 use paseka_engine::{ummanu_owner, ummanu_run};
 use serde_json::{Value, json};
-use ummanu_world::{World, decision, finished, replies, world};
+use ummanu_world::{World, assert_fields_of_the_contract, decision, finished, replies, world};
 
 /// The decision `shop-1`, handed to the owner by the event `handed-1`.
 fn owners() -> Value {
@@ -53,12 +51,6 @@ fn cards(world: &World) -> Vec<Value> {
         .collect()
 }
 
-/// The names of the fields of `payload`.
-fn fields(payload: &Value) -> BTreeSet<&str> {
-    let payload = payload.as_object().unwrap();
-    payload.keys().map(String::as_str).collect()
-}
-
 #[test]
 fn a_question_for_the_owner_gives_the_inbox_the_event_of_the_contract() {
     let sprintless = handed(question("lone-1", "operation", None), "handed-2");
@@ -77,12 +69,7 @@ fn a_question_for_the_owner_gives_the_inbox_the_event_of_the_contract() {
         events[0],
         json!({"kind": "sprint_question", "payload": payload})
     );
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../contracts/fixtures/c1/valid/root.sprint_question.json");
-    let fixture: Value = serde_json::from_slice(&fs::read(fixture).unwrap()).unwrap();
-    let wanted: Value =
-        serde_json::from_slice(fixture["payload"].as_str().unwrap().as_bytes()).unwrap();
-    assert_eq!(fields(&events[0]["payload"]), fields(&wanted));
+    assert_fields_of_the_contract(&events[0]);
 
     payload["card"] = "lone-1".into();
     payload["card_kind"] = "operation".into();
@@ -160,22 +147,40 @@ fn an_event_the_inbox_did_not_take_comes_again_and_the_turns_start_all_the_same(
 }
 
 #[test]
-fn a_handover_without_an_event_id_is_named_and_one_that_is_over_is_left_out() {
+fn a_handover_without_an_event_id_is_named_and_one_that_is_over_or_answered_is_left_out() {
     let mut unnamed = owners();
     unnamed["handover"]["event_id"] = Value::Null;
     let mut over = handed(question("shop-3", "decision", None), "handed-3");
     over["handover"] = Value::Null;
+    let mut answered = handed(question("shop-5", "decision", None), "handed-5");
+    answered["owner_answer"] = json!({"text": "The first.", "at": "2030-01-03T00:00:00Z",
+                                      "relayed_by": null, "message_ref": null});
     let last = handed(question("shop-4", "decision", None), "handed-4");
-    let world = world(vec![unnamed, over, last], Vec::new());
+    let world = world(vec![unnamed, over, answered, last], Vec::new());
 
     let line = world.passed();
 
     assert_eq!(cards(&world), ["shop-4"]);
     assert_says(
         &line,
-        &["for the owner 3, handed over 1", "event id shop-1"],
+        &["for the owner 4, handed over 1", "event id shop-1"],
     );
-    assert!(!line.contains("shop-3"), "{line}");
+    for left_out in ["shop-3", "shop-5"] {
+        assert!(!line.contains(left_out), "{line}");
+    }
+}
+
+#[test]
+fn a_card_without_a_handover_member_is_off_the_contract_and_holds_no_other_back() {
+    let mut malformed = owners();
+    malformed.as_object_mut().unwrap().remove("handover");
+    let last = handed(question("shop-4", "decision", None), "handed-4");
+    let world = world(vec![malformed, last], Vec::new());
+
+    let line = world.failed(1);
+
+    assert_says(&line, &["handed over 1", "is not ummanu's server"]);
+    assert_eq!(cards(&world), ["shop-4"]);
 }
 
 #[test]

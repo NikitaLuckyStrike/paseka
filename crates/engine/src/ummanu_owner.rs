@@ -1,25 +1,22 @@
 //! The questions of ummanu's board that wait for the owner (ADR-0204 sections 2 and 6), an
 //! owner-designed addition, not a port: a run gives each handover of a card once to the owner inbox
-//! as the event `sprint_question`, through `paseka-inbox sprint-event` beside its own binary.
+//! as the event `sprint_question`.
 
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::{Duration, Instant};
 
 use paseka_contracts::generated::c1::Kind;
 use serde_json::{Value, json};
 
-use crate::child;
-use crate::ummanu_run::{Board, Part, Question, Settings, Stop, load, store, string_or_null, text};
+use crate::ummanu_inbox::Inbox;
+use crate::ummanu_run::{Board, Part, Question, Settings, StateFile, Stop, string_or_null, text};
 
 /// The state file in the directory of `engine.journal`: the handovers the inbox took of the
 /// questions that still wait for the owner.
 pub const FILE: &str = "ummanu_owner.json";
-/// The program that publishes the event.
-const INBOX: &str = "paseka-inbox";
-/// Longest one run of [`INBOX`] takes before it is killed.
-const INBOX_DEADLINE: Duration = Duration::from_secs(10);
+const STATE: StateFile = StateFile {
+    name: FILE,
+    entries: "questions",
+};
 
 /// What the part of the owner did.
 #[derive(Default)]
@@ -30,17 +27,11 @@ struct Handed {
     unnamed: Vec<String>,
 }
 
-/// Gives the inbox an event for each of `questions` whose handover it has not taken yet, until
-/// `end`; `config` is the config file of [`INBOX`].
-pub(crate) fn hand_over(
-    settings: &Settings,
-    config: Option<&Path>,
-    questions: &[Question],
-    end: Instant,
-) -> Part {
+/// Gives `inbox` an event for each of `questions` whose handover it has not taken yet.
+pub(crate) fn hand_over(settings: &Settings, inbox: &Inbox<'_>, questions: &[Question]) -> Part {
     let mut part = Part::default();
     let mut handed = Handed::default();
-    if let Err(stop) = hand_new(settings, config, questions, end, (&mut handed, &mut part)) {
+    if let Err(stop) = hand_new(settings, inbox, questions, (&mut handed, &mut part)) {
         part.note(stop);
     }
     let waiting = questions.iter().filter(|q| !q.for_client).count();
@@ -62,16 +53,15 @@ pub(crate) fn hand_over(
 /// one that holds for a single question is noted in `part`.
 fn hand_new(
     settings: &Settings,
-    config: Option<&Path>,
+    inbox: &Inbox<'_>,
     questions: &[Question],
-    end: Instant,
     (handed, part): (&mut Handed, &mut Part),
 ) -> Result<(), Stop> {
     let store = |taken: &[Taken]| {
         let entries = taken.iter().map(Taken::value).collect();
-        store(&settings.journal, FILE, entries)
+        STATE.store(&settings.journal, entries)
     };
-    let mut taken = load(&settings.journal, FILE, Taken::read)?;
+    let mut taken = STATE.load(&settings.journal, Taken::read)?;
     let kept = taken.len();
     taken.retain(|taken| questions.iter().any(|q| taken.is_of(q)));
     if taken.len() != kept {
@@ -84,22 +74,11 @@ fn hand_new(
     if new.is_empty() {
         return Ok(());
     }
-    let this = std::env::current_exe().map_err(|e| Stop::Failed(format!("this binary: {e}")))?;
-    let inbox = Inbox {
-        program: this.with_file_name(INBOX),
-        config,
-        end,
-        board: Board::open(
-            &settings.ummanu,
-            end.saturating_duration_since(Instant::now()),
-        )?,
-    };
+    let work = "every question for the owner";
+    let board = Board::open(&settings.ummanu, inbox.time_left(work)?)?;
     for question in new {
-        if Instant::now() >= end {
-            let reason = "no time was left for every question for the owner";
-            return Err(Stop::Away(reason.to_owned()));
-        }
-        match inbox.hand(question) {
+        inbox.time_left(work)?;
+        match hand(inbox, &board, question) {
             Ok(Outcome::Taken) => {
                 handed.events += 1;
                 taken.push(Taken::of(question));
@@ -123,53 +102,24 @@ enum Outcome {
     Over,
 }
 
-/// The way of a question from the board to the owner inbox.
-struct Inbox<'a> {
-    /// [`INBOX`] beside this binary, never one of `PATH`.
-    program: PathBuf,
-    config: Option<&'a Path>,
-    /// When the last run of `program` ends.
-    end: Instant,
-    board: Board<'a>,
-}
-
-impl Inbox<'_> {
-    /// Reads the card of `question` and gives the inbox the event of its handover.
-    fn hand(&self, question: &Question) -> Result<Outcome, Stop> {
-        let arguments = json!({"ref": question.reference});
-        let handover = self.board.call("read_card", &arguments, |card| {
-            Handover::read(question, card)
-        })?;
-        match handover {
-            Handover::Event(event) => self.publish(question, &event).map(|()| Outcome::Taken),
-            Handover::Unnamed => Ok(Outcome::Unnamed),
-            Handover::Over => Ok(Outcome::Over),
-        }
-    }
-
-    /// Runs the program with the `event` of `question` on its stdin.
-    fn publish(&self, question: &Question, event: &Value) -> Result<(), Stop> {
-        let mut command = Command::new(&self.program);
-        command.arg("sprint-event");
-        if let Some(config) = self.config {
-            command.arg("--config").arg(config);
-        }
-        let named = format!("{INBOX} sprint-event for {}", question.reference);
-        let deadline = self.end.min(Instant::now() + INBOX_DEADLINE);
-        let ended = child::run(&mut command, event.to_string().into_bytes(), deadline)
-            .map_err(|e| Stop::Failed(format!("cannot run {}: {e}", self.program.display())))?
-            .ok_or_else(|| Stop::Away(format!("{named} did not end in time and was killed")))?;
-        if ended.status.success() {
-            return Ok(());
-        }
-        let reason = format!("{named} {}", self.board.shown(&ended.failure()));
-        Err(Stop::new(ended.status.code() == Some(1), reason))
+/// Reads the card of `question` on `board` and gives `inbox` the event of its handover.
+fn hand(inbox: &Inbox<'_>, board: &Board<'_>, question: &Question) -> Result<Outcome, Stop> {
+    let arguments = json!({"ref": question.reference});
+    let handover = board.call("read_card", &arguments, |card| {
+        Handover::read(question, card)
+    })?;
+    match handover {
+        Handover::Event(payload) => inbox
+            .publish(board, &question.reference, Kind::SprintQuestion, &payload)
+            .map(|()| Outcome::Taken),
+        Handover::Unnamed => Ok(Outcome::Unnamed),
+        Handover::Over => Ok(Outcome::Over),
     }
 }
 
 /// The handover of a card as the board shows it.
 enum Handover {
-    /// The event of it.
+    /// The payload of its event.
     Event(Value),
     /// It has no event id.
     Unnamed,
@@ -180,8 +130,8 @@ enum Handover {
 impl Handover {
     /// The handover in the `card` of `question`; none when it is not of the contract's form.
     fn read(question: &Question, card: &Value) -> Option<Self> {
-        let handover = &card["handover"];
-        if handover.is_null() {
+        let handover = card.get("handover")?;
+        if handover.is_null() || !card.get("owner_answer")?.is_null() {
             return Some(Self::Over);
         }
         let event = string_or_null(handover, "event_id")?;
@@ -199,8 +149,7 @@ impl Handover {
         if question.sprint.is_string() {
             payload["sprint"] = question.sprint.clone();
         }
-        let kind = Kind::SprintQuestion.as_str();
-        Some(Self::Event(json!({"kind": kind, "payload": payload})))
+        Some(Self::Event(payload))
     }
 }
 

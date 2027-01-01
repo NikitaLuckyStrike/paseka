@@ -341,7 +341,9 @@ fn a_sprints_question_is_asked_now_and_never_answered_for_the_owner() {
 #[test]
 fn a_stopped_or_stalled_sprint_is_told_and_a_closed_one_only_to_an_owner_who_waits() {
     let state = text_of("sprint_state");
-    let (_, by_status) = state.split_once("By `status`: ").expect("the statuses");
+    let (fields, by_status) = state.split_once("By `status`: ").expect("the statuses");
+    let uncounted = "With `total` 0 the sprint counts no items: give no count then.";
+    assert!(fields.contains(uncounted), "{fields}");
     let (halted, closed) = by_status.split_once("`closed`").expect("closed");
     for line in [
         "`stopped`",

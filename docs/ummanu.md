@@ -7,6 +7,8 @@ and Paseka, your assistant can be the product owner of ummanu's sprints, and you
   that are its to settle, in a background session that writes nothing to the chat.
 - A question only you can settle comes to the chat: the options, what depends on them and what the
   assistant recommends.
+- When a sprint ends or stands still, the assistant hears of it and
+  [tells you](#when-a-sprint-ends-or-stands-still) when you have to know.
 - In the chat you can ask the assistant to open a sprint, ask how a sprint stands, and answer a
   question. Before it opens a sprint it shows you the goal and the Definition of Done and waits for
   your yes, unless you told it to open the sprint without asking.
@@ -75,8 +77,13 @@ in ummanu's page [External PO clients][external-po].
    To look at once, run `paseka-ummanu run`:
 
    ```text
-   ummanu: questions for the assistant 1, turns started 1, sessions still at work 0; questions for the owner 0, handed over 0
+   ummanu: questions for the assistant 1, turns started 1, sessions still at work 0; questions for the owner 0, handed over 0; sprints followed 1, events given 0
    ```
+
+   `sprints followed` counts the sprints the run looked at, `events given` the ends and stalls it
+   handed to the assistant. `not handed over for want of an event id CARD` means that ummanu has no
+   record of the hand-over of that card, so your answer could not be passed back and the question does
+   not come to the chat: answer it on the card's page in ummanu's dashboard.
 
    When the hive is set up, a rerun of the install command registers the series too.
 
@@ -86,8 +93,8 @@ in ummanu's page [External PO clients][external-po].
   variable `PASEKA_UMMANU_URL`, set only for `paseka-engine.service`, brings the tool without the
   skill, so set the address in the file.
 - Without the hive there is no scheduled run. The chat works: you can open a sprint, ask how it stands
-  and have the assistant look at the questions. By itself nobody looks at them, and none comes to the
-  chat.
+  and have the assistant look at the questions. By itself nobody looks at them, and no question, end
+  or stall of a sprint comes to the chat.
 - When the two are on different hosts, keep both clocks right. Your answer counts only when your
   message is later than the hand-over of the question, and the hand-over has the time of ummanu's
   host.
@@ -121,6 +128,20 @@ only, so a restart of `paseka-engine.service` before your answer went back forge
 the answer once more, as a new message. If it is refused again and again, look at the clock of
 ummanu's host.
 
+## When a sprint ends or stands still
+
+Paseka follows each sprint it has seen open and tells each of these once:
+
+| What happened | What comes to the chat |
+|---|---|
+| ummanu stopped the sprint early | a message at once: how far it got and, when it used up its limit of restarts, that this is why |
+| nothing in an open sprint changed for 6 hours: its cards, resume, comments, Definition of Done | a message at once. It comes again only after something changed and the sprint stood still for another 6 hours |
+| the sprint ended as planned | its result, only when you asked for this sprint or wait for it |
+
+While a question of the sprint waits for you, no stall is told: you were asked already. A sprint that
+ended before Paseka first saw it open is not told either. "At once" is the next look at the board,
+within ten minutes.
+
 ## When ummanu is away
 
 When you ask about a sprint, the assistant says that ummanu does not answer, and why. It tells you
@@ -128,7 +149,8 @@ nothing about the state then. The scheduled run writes nothing to the chat. Its 
 reason and ends with `The next run looks again`.
 
 A run that needs you, such as one whose token is refused, writes nothing to the chat either. When no
-question comes for long, run `paseka-ummanu check`.
+question comes for long, run `paseka-ummanu check`. When it passes, run `paseka-ummanu run`: its line
+also says when a question could not be handed to `paseka-inbox`, which the check does not try.
 
 After ummanu is back, the next run picks up the questions, within ten minutes. Nothing has to be
 restarted. If you answered a question in the meantime, ask the assistant to pass your answer on
