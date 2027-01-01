@@ -120,8 +120,8 @@
 # With the hive set up and [hive_mcp] in paseka.toml, a run that gets past its units runs
 # `paseka-aims register`, which makes the goals' run's series or moves a kept one to the current
 # schedule (ADR-0189, amendment of 2026-12-19); a failure is one line saying how to make it later.
-# It then runs `paseka-ummanu register`, which does the same for the run over ummanu's questions while
-# [ummanu] url is set, else stops a kept series, and without one prints nothing (ADR-0204).
+# It then runs `paseka-ummanu register`, which does the same for the run over Ummanu's questions while
+# ummanu.url is set, else stops a kept series, and without one prints nothing (ADR-0204).
 # Profile full also installs the garden's embedder model (ADR-0171): with a release downloaded by
 # tag, its asset paseka-garden-e5-small.paseka-infer after the asset's .sha256 line, downloaded
 # only when the installed model lacks those bytes, or with --model FILE that file after FILE.sha256
@@ -2190,7 +2190,7 @@ account_main() {
   # The goals' run (ADR-0189, amendment of 2026-12-19) is on from the install: with the hive set
   # up, paseka-aims register makes its series, or moves a kept one to the current schedule. A
   # failure leaves the install as it is and says how to make the series by hand. The run over
-  # ummanu's questions (ADR-0204) is the same, but without [ummanu] url it has no series.
+  # Ummanu's questions (ADR-0204) is the same, but without ummanu.url it has no series.
   if [ "$provider" = claude ] && [ -f "$confdir/hive.toml" ] && [ -L "$bindir/paseka-hive" ] &&
     grep -q '^[[:space:]]*hive_command[[:space:]]*=' "$toml"; then
     if [ -x "$bindir/paseka-aims" ]; then
@@ -2201,10 +2201,10 @@ account_main() {
       fi
     fi
     if [ -x "$bindir/paseka-ummanu" ]; then
-      if ummanu=$("$bindir/paseka-ummanu" register --config "$toml" 2>&1 < /dev/null); then
-        if [ -n "$ummanu" ]; then echo "$ummanu"; fi
+      if questions=$("$bindir/paseka-ummanu" register --config "$toml" 2>&1 < /dev/null); then
+        if [ -n "$questions" ]; then echo "$questions"; fi
       else
-        echo "the series of the run over ummanu's questions is not set ($ummanu); set it with $bindir/paseka-ummanu register"
+        echo "the series of the run over Ummanu's questions is not set ($questions); set it with $bindir/paseka-ummanu register"
       fi
     fi
   fi
