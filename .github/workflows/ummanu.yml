@@ -1,18 +1,26 @@
 name: Ummanu
 
-# A real ummanu at the commit of ci/ummanu.pin on the runner, and one sprint through it from opening
-# to close over the MCP server Paseka uses (ci/ummanu_run.py). No model call and no secret: the
-# script writes as the sprint's observer, and every token and password is made in the run.
+# A real ummanu at the commit of ci/ummanu.pin on the runner, and two sprints through it from opening
+# to close over the MCP server Paseka uses (ci/ummanu_run.py): one by calls of the script, one from
+# the owner's chat through this checkout's engine, inbox and Telegram front (ci/ummanu_chat.py). No
+# model call and no secret: the script writes as the sprints' observer and stands for the model, and
+# every token and password is made in the run.
 on:
   pull_request:
     paths:
       - ".github/workflows/ummanu.yml"
       - "ci/ummanu.pin"
+      - "ci/ummanu_chat.py"
       - "ci/ummanu_inside.py"
       - "ci/ummanu_run.py"
+      - "ci/ummanu_script.py"
+      - "ci/answer_latency.py"
+      - "ci/engine_idle.py"
       - "ci/paseka_evals_pin_check.py"
       - "ci/stash_seal.py"
       - "ci/upgrade_run.py"
+      - "crates/core/src/plugins/core_skills/ummanu-sprints/SKILL.md"
+      - "crates/core/src/prompt.rs"
       - "crates/engine/src/ummanu*.rs"
       - "crates/engine/src/tools/ummanu.rs"
       - "crates/engine/src/bin/paseka-ummanu.rs"
@@ -21,11 +29,17 @@ on:
     paths:
       - ".github/workflows/ummanu.yml"
       - "ci/ummanu.pin"
+      - "ci/ummanu_chat.py"
       - "ci/ummanu_inside.py"
       - "ci/ummanu_run.py"
+      - "ci/ummanu_script.py"
+      - "ci/answer_latency.py"
+      - "ci/engine_idle.py"
       - "ci/paseka_evals_pin_check.py"
       - "ci/stash_seal.py"
       - "ci/upgrade_run.py"
+      - "crates/core/src/plugins/core_skills/ummanu-sprints/SKILL.md"
+      - "crates/core/src/prompt.rs"
       - "crates/engine/src/ummanu*.rs"
       - "crates/engine/src/tools/ummanu.rs"
       - "crates/engine/src/bin/paseka-ummanu.rs"
@@ -63,10 +77,12 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }} # PRs restore main's cache
-      - name: paseka-ummanu of this checkout
+      - name: The engine, the inbox, the Telegram front and paseka-ummanu of this checkout
         timeout-minutes: 12
-        run: cargo build --locked -p paseka-engine --bin paseka-ummanu
-      - name: One sprint through the real ummanu
+        run: >-
+          cargo build --locked -p paseka-engine -p paseka-core -p paseka-channels
+          --bin paseka-engine --bin paseka-ummanu --bin paseka-inbox --bin paseka-tg
+      - name: Two sprints through the real ummanu
         timeout-minutes: 14
         run: python3 ci/ummanu_run.py ummanu-checkout target/debug/paseka-ummanu "$RUNNER_TEMP/stand" "$RUNNER_TEMP/ummanu-stand"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

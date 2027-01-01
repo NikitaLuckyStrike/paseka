@@ -372,7 +372,7 @@ jobs:
         run: python3 -m unittest ci.test_canary
       - name: Unit tests of the ummanu stand's driver
         timeout-minutes: 2
-        run: python3 -m unittest ci.test_ummanu_run
+        run: python3 -m unittest ci.test_ummanu_run ci.test_ummanu_chat ci.test_ummanu_script
       - name: What the encoder, canary and ummanu workflows run starts them, and the cached model's sources
         timeout-minutes: 2
         run: python3 -m unittest ci.test_path_filters
