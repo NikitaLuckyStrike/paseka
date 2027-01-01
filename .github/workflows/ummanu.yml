@@ -1,0 +1,77 @@
+name: Ummanu
+
+# A real ummanu at the commit of ci/ummanu.pin on the runner, and one sprint through it from opening
+# to close over the MCP server Paseka uses (ci/ummanu_run.py). No model call and no secret: the
+# script writes as the sprint's observer, and every token and password is made in the run.
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/ummanu.yml"
+      - "ci/ummanu.pin"
+      - "ci/ummanu_inside.py"
+      - "ci/ummanu_run.py"
+      - "ci/paseka_evals_pin_check.py"
+      - "ci/stash_seal.py"
+      - "ci/upgrade_run.py"
+      - "crates/engine/src/ummanu*.rs"
+      - "crates/engine/src/tools/ummanu.rs"
+      - "crates/engine/src/bin/paseka-ummanu.rs"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/ummanu.yml"
+      - "ci/ummanu.pin"
+      - "ci/ummanu_inside.py"
+      - "ci/ummanu_run.py"
+      - "ci/paseka_evals_pin_check.py"
+      - "ci/stash_seal.py"
+      - "ci/upgrade_run.py"
+      - "crates/engine/src/ummanu*.rs"
+      - "crates/engine/src/tools/ummanu.rs"
+      - "crates/engine/src/bin/paseka-ummanu.rs"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sprint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: pin
+        name: The pinned commit of ummanu
+        run: |
+          sha=$(python3 ci/ummanu_run.py --pin)
+          echo "sha=$sha" | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: pasekahq/ummanu
+          ref: ${{ steps.pin.outputs.sha }}
+          path: ummanu-checkout
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master of 2026-12-10
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }} # PRs restore main's cache
+      - name: paseka-ummanu of this checkout
+        timeout-minutes: 12
+        run: cargo build --locked -p paseka-engine --bin paseka-ummanu
+      - name: One sprint through the real ummanu
+        timeout-minutes: 14
+        run: python3 ci/ummanu_run.py ummanu-checkout target/debug/paseka-ummanu "$RUNNER_TEMP/stand" "$RUNNER_TEMP/ummanu-stand"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: ummanu-stand
+          path: ${{ runner.temp }}/ummanu-stand/
+          retention-days: 30
