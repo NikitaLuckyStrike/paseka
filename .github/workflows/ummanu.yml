@@ -137,9 +137,10 @@ jobs:
       cancel-in-progress: false
       queue: max # without it a newer run cancels the one that waits
     steps:
+      # The repository has no secret of this name: GitHub would fall back to it without the environment's.
       - name: The environment has the token
         env:
-          HAS_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+          HAS_TOKEN: ${{ secrets.UMMANU_LIVE_CLAUDE_TOKEN != '' }}
         run: |
           if [ "$HAS_TOKEN" != true ]; then
             echo "::error::the environment of this job has no secret with the Claude token"
@@ -190,7 +191,7 @@ jobs:
       - name: The sprint from the owner's chat with the real model
         timeout-minutes: 27
         env:
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.UMMANU_LIVE_CLAUDE_TOKEN }}
         run: >-
           python3 ci/ummanu_run.py --real-model ummanu-checkout target/debug/paseka-ummanu "$RUNNER_TEMP/qb"
           "$RUNNER_TEMP/stand" "$RUNNER_TEMP/ummanu-stand"

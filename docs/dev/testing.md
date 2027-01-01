@@ -112,8 +112,20 @@ gh workflow run ummanu.yml --ref main -f real_model=true
 ```
 
 The job waits until the owner approves it in the environment `ummanu-live`, which deploys from `main`
-only and keeps the secret `CLAUDE_CODE_OAUTH_TOKEN`, a token of `claude setup-token`. Without the secret
-it fails in its first step. A run costs a few turns of that Claude subscription. It ends within 45
+only. The job's token, one of `claude setup-token`, is the secret `UMMANU_LIVE_CLAUDE_TOKEN` of that
+environment. The owner sets it only for a run and deletes it after the run:
+
+```sh
+gh secret set UMMANU_LIVE_CLAUDE_TOKEN -R pasekahq/paseka --env ummanu-live
+gh secret delete UMMANU_LIVE_CLAUDE_TOKEN -R pasekahq/paseka --env ummanu-live
+```
+
+Without the secret the job fails in its first step. The repository's `CLAUDE_CODE_OAUTH_TOKEN` is for
+`judge-eval.yml`, and the repository must have no secret named `UMMANU_LIVE_CLAUDE_TOKEN`: GitHub gives
+a job the repository's secret when its environment has none of that name, so the job would still have a
+token after the environment's is deleted.
+
+A run costs a few turns of that Claude subscription. It ends within 45
 minutes, stops at the first failed check and is not started again by itself; only a sprint that the
 assistant opened before it showed it to the owner fails its check and lets the run go on.
 
