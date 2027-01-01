@@ -11,7 +11,7 @@ mod fake_ummanu;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use c6_wire::{Engine, OWNER, ended, sent, serve, start, submit};
+use c6_wire::{Engine, ended, owner_message, sent, serve, start, submit};
 use fake_gateway::{
     Answer, FakeGateway, Scratch, call, last_result, text_step, tool_step, unframed,
 };
@@ -119,15 +119,9 @@ impl Chat {
     }
 }
 
-/// The request of the turn of the owner's message `id` with `prompt`, sent `after` seconds after
-/// the handover, of which `own_words` are the owner's own.
+/// The [`owner_message`] `id`, sent `after` seconds after the handover.
 fn message((id, after): (u64, i64), prompt: &str, own_words: Option<&str>) -> Value {
-    let mut body = json!({"session": OWNER, "prompt": prompt, "channel": "telegram",
-                          "message_id": id, "received_at": (HANDED_AT + after) * 1_000});
-    if let Some(words) = own_words {
-        body["own_words"] = words.into();
-    }
-    body
+    owner_message((id, HANDED_AT + after), prompt, own_words)
 }
 
 /// The write that answers `shop-<card>` with `quotation` of the message `named`.
