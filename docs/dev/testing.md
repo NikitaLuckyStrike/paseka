@@ -82,7 +82,7 @@ locally, CI runs them on every pull request.
 | `backport.yml` | a pull request merged into `main` with the label `backport` | its pull request into the release branch |
 | `channels.yml` | daily, changes of `deploy/bootstrap.sh` | `bootstrap.sh` names the right release for each channel |
 | `canary.yml` | on demand, pull requests that change the canary | two red nights of `deploy/canary/` (a doctor that fails, an install that fails) and a green one on a disposable install |
-| `ummanu.yml` | on demand, pull requests and pushes to `main` that change ummanu's integration in `crates/engine/src/`, its skill, the policies in `crates/core/src/prompt.rs`, a driver or the pin; never required | two sprints from opening to close through a real ummanu, over the MCP server Paseka uses. The first by calls of the script (`ci/ummanu_run.py`): `paseka-ummanu check`, a question the client settles, one the owner settles, the close. The second from the owner's chat (`ci/ummanu_chat.py`) through this checkout's engine, inbox and Telegram front on the fake Bot API: the owner asks for the sprint and agrees, `paseka-ummanu run` brings a technical question that the assistant settles in silence, a question about scope that the owner answers in the chat, and the sprint's end. No secret and no model: the sprints' observer is scripted, and so is the assistant's model (`ci/ummanu_script.py`), while the checks read only the board and the chat. The artifact `ummanu-stand` has the MCP answers, the cards and events, the output of each tick and run, the chat, the assistant's tool calls with their results and the logs. To move the pin, put the 40-character SHA of a newer commit of ummanu in `ci/ummanu.pin`: the pull request runs both sprints on it |
+| `ummanu.yml` | on demand, pull requests and pushes to `main` that change ummanu's integration in `crates/engine/src/`, its skill, the policies in `crates/core/src/prompt.rs`, a driver, the pin, `deploy/qb/` or `ecosystem.lock`; never required | two sprints from opening to close through a real ummanu, over the MCP server Paseka uses. The first by calls of the script (`ci/ummanu_run.py`): `paseka-ummanu check`, a question the client settles, one the owner settles, the close. The second from the owner's chat (`ci/ummanu_chat.py`) through this checkout's engine, inbox and Telegram front on the fake Bot API: the owner asks for the sprint and agrees, `paseka-ummanu run` brings a technical question that the assistant settles in silence, a question about scope that the owner answers in the chat, and the sprint's end. Then one message of the owner goes through qb at the pin of `ecosystem.lock` to a fake vendor on loopback (`ci/ummanu_qb.py`), which sees the synthetic token qb was signed in with. No secret and no model: the sprints' observer is scripted, and so is the assistant's model (`ci/ummanu_script.py`), while the checks read only the board and the chat. The artifact `ummanu-stand` has the MCP answers, the cards and events, the output of each tick and run, the chat, the assistant's tool calls with their results and the logs. By hand, the sprint from the chat also runs with [real Claude](#the-sprint-from-the-chat-with-real-claude). To move the pin, put the 40-character SHA of a newer commit of ummanu in `ci/ummanu.pin`: the pull request runs both sprints on it |
 | `hardening.yml` | weekly, changes of `deploy/ansible/` | the hardening playbook on each supported distribution, x86_64 and aarch64 |
 | `hive-mutants.yml` | weekly, on demand, pull requests that change the run or the hive's test lock, except Dependabot's; never required | mutation testing of `hive-py/hive/` with mutmut in shards (`ci/hive_mutants.py`, ADR-0197), then one summary of the missed mutants, where only an entry of `hive-py/mutants-equivalent.toml` explains one; a run by hand can name modules and single functions (`modules`), a pull request runs one small module |
 | `engine-mutants.yml` | weekly on Saturday, on demand, pull requests into `main` that change it, except Dependabot's; never required | mutation testing of `paseka-engine`, too large for `assurance.yml`, each mutant with the crate's whole suite, where only a test that fails twice catches it: the week's share of its shards, so that every shard has its turn in a fixed number of weeks (the counts are in the file's `env`); the artifact `engine-mutants-summary` has the summary with the shards it covers; a run by hand can name its shards (`shards`), a pull request runs one from the middle of the crate |
@@ -99,8 +99,27 @@ with network are package and toolchain installs, the pinned downloads (qb at the
 Runtime, OpenSSH for `hardening.yml`, the Hugging Face models of `encoder.yml`, `assurance.yml` and
 `release.yml`, ummanu at the pin and the image `postgres:16` for `ummanu.yml`, the snapshot set and
 the e5-small release asset of the snapshot evals, the earlier releases that `upgrade`,
-`release-gate.yml`, `canary.yml` and `assurance.yml` use), the calls of GitHub's own API and
-`judge-eval.yml`.
+`release-gate.yml`, `canary.yml` and `assurance.yml` use), the calls of GitHub's own API,
+`judge-eval.yml` and the real run of `ummanu.yml`.
+
+### The sprint from the chat with real Claude
+
+The job `real-model` of `ummanu.yml` runs only the sprint from the owner's chat, with Claude behind qb
+in place of the script. It is never a check of a pull request: it starts only by hand, on `main`:
+
+```sh
+gh workflow run ummanu.yml --ref main -f real_model=true
+```
+
+The job waits until the owner approves it in the environment `ummanu-live`, which deploys from `main`
+only and keeps the secret `CLAUDE_CODE_OAUTH_TOKEN`, a token of `claude setup-token`. Without the secret
+it fails in its first step. A run costs a few turns of that Claude subscription. It ends within 45
+minutes, stops at the first failed check and is not started again by itself; only a sprint that the
+assistant opened before it showed it to the owner fails its check and lets the run go on.
+
+The run's summary has the line of each check, among them the number of model requests and their tokens
+from the engine's journal. The artifact `ummanu-real-model` has the records of the scripted run and the
+logs of qb, never its credential or state.
 
 ## Fixtures and fakes
 

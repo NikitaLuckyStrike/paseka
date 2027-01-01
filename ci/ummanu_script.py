@@ -177,8 +177,11 @@ class Scripted(Listener):
     """The ``Model`` of the script on ``path``. It leaves a request without an answer when it has
     none."""
 
+    turn_s = 120.0
+
     def __init__(self, path: Path) -> None:
         self.socket = path
+        self.logs: dict[str, Path] = {}
         self.request: dict | None = None
         self.failure = ""
         self.ids = itertools.count(1)

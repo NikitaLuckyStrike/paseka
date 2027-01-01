@@ -8,7 +8,7 @@ of the Bot API, so they judge any model.
 
 The records under ``chat``: the chat in order (``chat.jsonl``), the assistant's tool calls with their
 results (``tools.jsonl``), the output of each run, the sprint with its cards and events
-(``board.json``) and the daemons' logs.
+(``board.json``) and the logs of the daemons and of the model.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ import json
 import shutil
 import sqlite3
 import time
+from collections import Counter
 from collections.abc import Callable, Iterable
 from contextlib import closing
 from pathlib import Path
@@ -32,8 +33,6 @@ if TYPE_CHECKING:
     from ummanu_run import Stand
 
 SKILL = up.ROOT / "crates/core/src/plugins/core_skills/ummanu-sprints"
-# Longest a turn and what follows from it in the chat or on the board take.
-TURN_TIMEOUT = 120.0
 # Time in which an event that the inbox took starts its turn, and a turn's answer reaches the chat.
 SETTLE_S = 3.0
 
@@ -63,9 +62,13 @@ Definition of Done, two items:
 1. The page shows the temperature in degrees Celsius.
 2. The page shows the time at which the temperature was measured."""
 AGREEMENT = "Yes, open it like that."
-# In lower case, what the goal and the two items hold in any wording.
-GOAL_WORD = "temperature"
-ITEM_WORDS = ("celsius", "measure")
+# Most questions of the assistant before the opening that the owner answers, each with AGREEMENT.
+QUESTIONS = 2
+# What a text holds in any wording: of each entry one of its words, in lower case.
+GOAL_WORDS = (("temperature",),)
+ITEM_WORDS = (("celsius", "°c"), ("measure", "time"))
+SCOPE_WORDS = (("report",),)
+END_WORDS = (("sprint",),)
 TECHNICAL = Question(
     "Where does the page keep its internal view counter?",
     "The page counts its own views for one debug line in the log, which only the developers read. "
@@ -88,6 +91,10 @@ class Model(Protocol):
     """What answers the engine: a C4G gateway on ``socket`` until ``stop``."""
 
     socket: Path
+    # Longest a turn and what follows from it in the chat or on the board take, in seconds.
+    turn_s: float
+    # Its logs by the names of its processes.
+    logs: dict[str, Path]
 
     def problem(self) -> str:
         """Why the scenario cannot go on with it, empty while it can."""
@@ -99,9 +106,9 @@ class Model(Protocol):
         """Ends it and closes ``socket``."""
 
 
-def lacking(text: str, words: Iterable[str]) -> list[str]:
-    """Those of the lower case ``words`` that ``text`` does not hold in any case."""
-    return [word for word in words if word not in text.lower()]
+def lacking(text: str, words: Iterable[tuple[str, ...]]) -> list[str]:
+    """Each entry of ``words`` of which ``text`` holds no word in any case."""
+    return [" or ".join(entry) for entry in words if not any(w in text.lower() for w in entry)]
 
 
 def one_line(text: str) -> str:
@@ -136,17 +143,19 @@ def by_client(events: list[dict], ref: str, actor: str, made: Callable[[dict], b
 
 class Chat(Daemons):
     """Paseka on the stand ``on``: the daemons of the build in ``programs`` with ``model``, and the
-    owner's side of the chat."""
+    owner's side of the chat. Its files and its records are in a directory ``name`` each."""
 
-    def __init__(self, on: Stand, programs: Path, model: Model) -> None:
-        root = on.work / "chat"
+    def __init__(self, on: Stand, programs: Path, model: Model, name: str = "chat") -> None:
+        root = on.work / name
         root.mkdir(mode=0o700)
         super().__init__(programs, root, model.socket)
         self.on, self.model = on, model
-        self.records = on.records / "chat"
+        self.records = on.records / name
         self.records.mkdir()
         self.said: list[tuple[float, str]] = []
         self.runs = 0
+        # The sprint opened in the chat, empty until there is one.
+        self.sprint = ""
 
     def setup(self) -> str:
         """Starts the daemons; their names."""
@@ -178,9 +187,9 @@ class Chat(Daemons):
 
         if checks.run(title, probed):
             return True
-        self.dump_logs()
-        server = (self.on.records / "server.log").read_text(encoding="utf-8", errors="replace")
-        for name, text in (("the MCP server", server), ("the model request", self.model.last_request())):
+        logs = self.logs | self.model.logs | {"the MCP server": self.on.records / "server.log"}
+        texts = {name: path.read_text(encoding="utf-8", errors="replace") for name, path in logs.items()}
+        for name, text in (texts | {"the model request": self.model.last_request()}).items():
             print(f"::group::{name}: the last lines\n{self.on.tail(text)}\n::endgroup::", flush=True)
         return False
 
@@ -191,14 +200,14 @@ class Chat(Daemons):
             self.alive()
             return probe()
 
-        return up.poll(what, TURN_TIMEOUT, watched)
+        return up.poll(what, self.model.turn_s, watched)
 
     def rest(self, *sessions: str) -> None:
         """Waits until the owner's session and ``sessions`` run no turn and no event or answer is under
         way."""
         for _ in range(2):
             for session in (*sessions, OWNER_SESSION):
-                quiesce(str(self.engine_sock), session, TURN_TIMEOUT)
+                quiesce(str(self.engine_sock), session, self.model.turn_s)
             time.sleep(SETTLE_S)
         self.alive()
 
@@ -217,29 +226,40 @@ class Chat(Daemons):
 
         return self.until("a message of the bot", sent)
 
-    def only_answer(self, since: int) -> str:
-        """The one message the bot sent after its first ``since``."""
-        answers = self.api.answers(since)
-        if len(answers) != 1:
-            raise Failure(f"the bot sent {len(answers)} messages: {answers}")
-        return one_line(answers[0])
+    def told_once(self, brings: str, again: str, words: Iterable[tuple[str, ...]]) -> str:
+        """What the bot tells the owner after the run ``brings``, a text with ``words``; a Failure when
+        it says a message twice or the run ``again`` brings more."""
+        since = self.count()
+        self.run(brings)
+        self.answer(since)
+        self.rest()
+        told = self.api.answers(since)
+        self.run(again)
+        self.rest()
+        if len(set(told)) != len(told) or len(self.api.answers(since)) != len(told):
+            raise Failure(f"the bot sent {self.api.answers(since)}, {len(told)} of them before the run {again}")
+        text = one_line(" ".join(told))
+        if missing := lacking(text, words):
+            raise Failure(f"the message does not say {missing}: {text}")
+        return text
 
     def say(self, words: str) -> tuple[int, str]:
-        """Sends ``words`` as the owner; the id of the message and the bot's answer, once its turn
+        """Sends ``words`` as the owner; the id of the message and all the bot answered, once its turn
         ended."""
         since = self.count()
         self.said.append((time.time(), words))
         self.api.push(words)
         number = self.api.updates[-1]["message"]["message_id"]
-        answer = self.answer(since)
+        self.answer(since)
         self.rest()
-        return number, one_line(answer)
+        return number, one_line(" ".join(self.api.answers(since)))
 
     def run(self, label: str) -> None:
         """One ``paseka-ummanu run`` to its end, its output kept in the records under ``label``."""
         self.runs += 1
-        line = self.on.recorded(f"the run {label}", f"chat/run-{self.runs}-{label}.txt",
-                                self.binary("paseka-ummanu"), "run", "--config", self.engine_config)
+        record = f"{self.records.name}/run-{self.runs}-{label}.txt"
+        line = self.on.recorded(f"the run {label}", record, self.binary("paseka-ummanu"), "run",
+                                "--config", self.engine_config)
         up.info(f"run {self.runs} ({label}): {line.strip()}")
 
     def open_sprints(self) -> list[str]:
@@ -263,65 +283,81 @@ class Chat(Daemons):
         return ", ".join(self.procs) or "none had started"
 
     def keep(self) -> str:
-        """Writes the chat, the daemons' logs and the assistant's tool calls to the records."""
+        """Writes the chat, the logs of the daemons and of the model and the assistant's tool calls to
+        the records."""
         chat = [(at, "owner", text) for at, text in self.said]
         chat += [(at, "bot", text) for at, text in self.api.timed_answers(0)]
         lines = [{"at": at, "from": who, "text": text} for at, who, text in sorted(chat)]
         self.write("chat.jsonl", lines)
-        for name, path in self.logs.items():
+        logs = self.logs | self.model.logs
+        for name, path in logs.items():
             shutil.copyfile(path, self.records / f"{name}.log")
         calls = self.journaled_calls()
         self.write("tools.jsonl", calls)
-        return f"{len(lines)} messages, {len(calls)} tool calls, {len(self.logs)} logs"
+        return f"{len(lines)} messages, {len(calls)} tool calls, {len(logs)} logs"
 
     def write(self, name: str, entries: list[dict]) -> None:
         (self.records / name).write_text(
             "".join(json.dumps(entry, ensure_ascii=False) + "\n" for entry in entries),
             encoding="utf-8")
 
-    def journaled_calls(self) -> list[dict]:
-        """The ``tool_calls`` of each turn in the engine's journal with its session and number."""
+    def journaled(self, query: str) -> list[tuple]:
+        """The rows of ``query`` on the engine's journal."""
         journal = self.root / "engine/state/journal.sqlite3"
         if not journal.is_file():
             raise Failure("the engine made no journal")
         try:
             with closing(sqlite3.connect(journal)) as db:
-                rows = db.execute(
-                    "SELECT s.key, m.turn, m.message FROM messages m JOIN sessions s "
-                    "ON s.id = m.session WHERE m.origin = 'turn' ORDER BY m.n").fetchall()
+                return db.execute(query).fetchall()
         except sqlite3.Error as e:
             raise Failure(f"the engine's journal: {e}") from None
+
+    def spent(self) -> str:
+        """The model requests in the engine's journal and the sums of their tokens."""
+        steps = self.journaled("SELECT usage FROM steps")
+        tokens: Counter[str] = Counter()
+        for usage in (json.loads(text) for (text,) in steps if text is not None):
+            tokens.update(usage)
+        return f"{len(steps)} requests; " + ", ".join(f"{name} {n}" for name, n in sorted(tokens.items()))
+
+    def journaled_calls(self) -> list[dict]:
+        """The ``tool_calls`` of each turn in the engine's journal with its session and number."""
+        rows = self.journaled("SELECT s.key, m.turn, m.message FROM messages m JOIN sessions s "
+                              "ON s.id = m.session WHERE m.origin = 'turn' ORDER BY m.n")
         turns: dict[tuple[str, int], list[dict]] = {}
         for session, turn, message in rows:
             turns.setdefault((session, turn), []).append(json.loads(message))
         return [{"session": session, "turn": turn} | call
                 for (session, turn), messages in turns.items() for call in tool_calls(messages)]
 
+    def finish(self, checks: up.Checks) -> None:
+        """Ends everything and keeps the records, whatever had started."""
+        checks.run("the processes of Paseka stop", self.end)
+        checks.run("the chat, the tool calls and the logs are kept", self.keep)
+        checks.run("the engine's journal counts the model requests and their tokens", self.spent)
+
 
 def chat_scenario(on: Stand, checks: up.Checks, programs: Path, model: Model) -> None:
-    """A second sprint on ``on``, whose board has no open one: asked for in the chat, one question the
+    """One sprint on ``on``, whose board has no open one: asked for in the chat, one question the
     assistant settles, one the owner answers, and the close. ``programs`` holds the build's binaries.
-    The scenario stops ``model``. A failed step ends it."""
+    The scenario stops ``model``. A failed step ends it, but for a sprint opened before it was shown."""
     chat = Chat(on, programs, model)
     try:
         if chat.step(checks, "the engine, the inbox and the front of Paseka start", chat.setup):
             take_sprint(chat, checks)
     finally:
-        checks.run("the processes of Paseka stop", chat.end)
-        checks.run("the chat, the tool calls and the logs are kept", chat.keep)
+        chat.finish(checks)
 
 
 def take_sprint(chat: Chat, checks: up.Checks) -> None:
     """The steps of ``chat_scenario`` once Paseka is up."""
-    sprint = open_in_chat(chat, checks)
-    if not sprint:
-        return
     try:
-        done = (settle_technical(chat, checks, sprint) and settle_scope(chat, checks, sprint)
-                and end_sprint(chat, checks, sprint))
+        done = (open_in_chat(chat, checks) and settle_technical(chat, checks, chat.sprint)
+                and settle_scope(chat, checks, chat.sprint) and end_sprint(chat, checks, chat.sprint))
     finally:
-        checks.run("the cards and events of the sprint from the chat are kept",
-                   lambda: chat.on.keep_board(sprint, "chat/board.json"))
+        if chat.sprint:
+            checks.run("the cards and events of the sprint from the chat are kept",
+                       lambda: chat.on.keep_board(chat.sprint, f"{chat.records.name}/board.json"))
     if done:
         chat.step(checks, "the model had an answer to every request", lambda: answered_all(chat))
 
@@ -331,44 +367,58 @@ def answered_all(chat: Chat) -> str:
     return "no request was left without one"
 
 
-def open_in_chat(chat: Chat, checks: up.Checks) -> str:
-    """The sprint the owner asked for and agreed to in the chat, its observer up; empty when a step
-    failed."""
+def open_in_chat(chat: Chat, checks: up.Checks) -> bool:
+    """Has the owner ask for a sprint and agree to it in the chat; whether ``chat.sprint`` is open with
+    its observer up."""
     on = chat.on
-    opened: dict[str, str] = {}
+    questions = iter(range(QUESTIONS))
+
+    def opened() -> bool:
+        """Whether a sprint is open; the first one is then ``chat.sprint``."""
+        chat.sprint = next(iter(chat.open_sprints()), "")
+        return bool(chat.sprint)
+
+    def answered(answer: str, enough: Callable[[str], bool]) -> str:
+        """The bot's answer once it is ``enough``, the owner agreeing to each of its questions."""
+        while not enough(answer) and next(questions, None) is not None:
+            _, answer = chat.say(AGREEMENT)
+        return answer
 
     def shown() -> str:
         if before := chat.open_sprints():
             raise Failure(f"{before} open before the owner asked for a sprint")
-        _, answer = chat.say(OPENING)
-        if missing := lacking(answer, (GOAL_WORD, *ITEM_WORDS)):
+        words = (*GOAL_WORDS, *ITEM_WORDS)
+        answer = answered(chat.say(OPENING)[1], lambda text: opened() or not lacking(text, words))
+        if chat.sprint:
+            raise Failure(f"{chat.sprint} was opened without being shown first; the bot answered: {answer}")
+        if missing := lacking(answer, words):
             raise Failure(f"the answer does not show {missing}: {answer}")
-        if early := chat.open_sprints():
-            raise Failure(f"{early} open before the owner agreed")
         return answer
 
     def agreed() -> str:
-        _, answer = chat.say(AGREEMENT)
+        answer = "nothing, it was open already"
+        if not chat.sprint:
+            answer = answered(chat.say(AGREEMENT)[1], lambda _: opened())
         sprints = chat.open_sprints()
         if len(sprints) != 1:
             raise Failure(f"the open sprints are {sprints}; the bot answered: {answer}")
-        opened["sprint"] = sprints[0]
-        read = on.call("read_sprint", ref=sprints[0])
+        read = on.call("read_sprint", ref=chat.sprint)
         items = [item["text"] for item in read["definition_of_done"]["items"]]
-        missing = lacking(read["goal"], [GOAL_WORD]) + lacking("\n".join(items), ITEM_WORDS)
+        missing = lacking(read["goal"], GOAL_WORDS) + lacking("\n".join(items), ITEM_WORDS)
         if len(items) != 2 or missing:
             raise Failure(f"goal {read['goal']!r}, items {items}, without {missing}")
-        by_client(on.board(sprints[0])["events"], sprints[0], on.actor, lambda e: e["kind"] == "created")
-        return f"{sprints[0]} by {on.actor}; the bot answered: {answer}"
+        by_client(on.board(chat.sprint)["events"], chat.sprint, on.actor, lambda e: e["kind"] == "created")
+        return f"{chat.sprint} by {on.actor}; the bot answered: {answer}"
 
     def launched() -> str:
         on.tick("launches-the-observer-of-the-chat")
-        return on.bring_up_observer(opened["sprint"])
+        return on.bring_up_observer(chat.sprint)
 
-    steps = (("the owner asks for a sprint and the assistant shows its goal and items", shown),
-             ("the owner agrees and the client opens the sprint", agreed),
-             ("the dispatcher launches the observer of the sprint from the chat", launched))
-    return opened["sprint"] if all(chat.step(checks, *step) for step in steps) else ""
+    was_shown = chat.step(checks, "the owner asks for a sprint and the assistant shows its goal and items",
+                          shown)
+    return ((was_shown or bool(chat.sprint))
+            and chat.step(checks, "the owner agrees and the client opens the sprint", agreed)
+            and chat.step(checks, "the dispatcher launches the observer of the sprint from the chat", launched))
 
 
 def ask(chat: Chat, sprint: str, item: int, question: Question, label: str) -> str:
@@ -427,13 +477,11 @@ def settle_scope(chat: Chat, checks: up.Checks, sprint: str) -> bool:
         asked["card"] = ask(chat, sprint, 1, SCOPE, "scope")
         chat.until(f"{asked['card']} waits for the owner", waits)
         chat.rest(session_of(sprint))
-        chat.run("asks-the-owner")
-        chat.answer(since)
-        chat.rest()
-        chat.run("does-not-ask-again")
-        chat.rest()
+        if early := chat.api.answers(since):
+            raise Failure(f"the bot sent {early} before the run that asks the owner")
+        told = chat.told_once("asks-the-owner", "does-not-ask-again", SCOPE_WORDS)
         waits()
-        return f"{asked['card']}: {chat.only_answer(since)}"
+        return f"{asked['card']}: {told}"
 
     def answered() -> str:
         number, reply = chat.say(OWNER_ANSWER)
@@ -468,14 +516,6 @@ def end_sprint(chat: Chat, checks: up.Checks, sprint: str) -> bool:
             raise Failure(f"{sprint} is {read['status']}, {read['progress']}")
         return f"{sprint} is closed, {len(items)} of {len(items)} items met"
 
-    def told() -> str:
-        since = chat.count()
-        chat.run("brings-the-end")
-        chat.answer(since)
-        chat.rest()
-        chat.run("brings-nothing")
-        chat.rest()
-        return chat.only_answer(since)
-
     return (chat.step(checks, "the observer meets both items and closes the sprint from the chat", closes)
-            and chat.step(checks, "the chat gets the end of the sprint once", told))
+            and chat.step(checks, "the chat gets the end of the sprint once",
+                          lambda: chat.told_once("brings-the-end", "brings-nothing", END_WORDS)))

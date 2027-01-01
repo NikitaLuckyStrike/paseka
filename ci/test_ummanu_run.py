@@ -113,6 +113,32 @@ class Publish(InADirectory):
         self.assertNotIn("s3cret", str(raised.exception))
 
 
+class Summary(InADirectory):
+    def test_every_check_has_its_line_without_a_secret(self):
+        checks = upgrade_run.Checks()
+
+        def fails():
+            raise Failure("the server said s3cret-token")
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            checks.run("one", lambda: "fine")
+            checks.run("two", fails)
+        path = self.root / "summary"
+        with mock.patch.dict("os.environ", {"GITHUB_STEP_SUMMARY": str(path)}):
+            ummanu_run.summarize(checks, {"the token": "s3cret-token"})
+        written = path.read_text(encoding="utf-8")
+        self.assertIn("ok    one: fine\nFAIL  two: the server said <the token>\n", written)
+
+
+class RealRun(InADirectory):
+    def test_it_does_not_start_without_a_token(self):
+        argv = ["--real-model", *(str(self.root / name) for name in ("a", "b", "c", "work", "artifact"))]
+        with mock.patch.dict("os.environ", {ummanu_run.TOKEN_ENV: " \n"}), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(ummanu_run.main(argv), 2)
+        self.assertFalse((self.root / "work").exists())
+
+
 class Processes(InADirectory):
     """The waits of a stand whose interpreter is a shell script."""
 

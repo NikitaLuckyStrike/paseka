@@ -64,10 +64,13 @@ class PathFilters(unittest.TestCase):
                         "crates/engine/src/bin/paseka-ummanu.rs", "ci/ummanu.pin",
                         "crates/core/src/plugins/core_skills/ummanu-sprints/SKILL.md",
                         "crates/core/src/prompt.rs",
-                        "ci/ummanu_inside.py", ".github/workflows/ummanu.yml"])
+                        "ci/ummanu_inside.py", ".github/workflows/ummanu.yml", "ecosystem.lock",
+                        "deploy/qb/gateway.toml.in", "deploy/qb/qbd.toml.in"])
         self.assertLessEqual({"ci/ummanu.pin", "crates/engine/src/ummanu_run.rs",
                               "crates/engine/src/ummanu_owner.rs", "crates/core/src/prompt.rs",
-                              "crates/core/src/plugins/core_skills/ummanu-sprints/SKILL.md"}, needed)
+                              "crates/core/src/plugins/core_skills/ummanu-sprints/SKILL.md",
+                              "ecosystem.lock", "deploy/qb/gateway.toml.in", "deploy/qb/qbd.toml.in"},
+                             needed)
         filters = path_filters("ummanu.yml")
         self.assertEqual(len(filters), 2, "pull requests and pushes")
         for patterns in filters:

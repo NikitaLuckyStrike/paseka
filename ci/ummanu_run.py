@@ -1,22 +1,27 @@
-"""Two sprints through a real ummanu, from opening to close, over the MCP server Paseka uses.
+"""Sprints through a real ummanu, from opening to close, over the MCP server Paseka uses.
 
-``python3 ci/ummanu_run.py CHECKOUT PASEKA_UMMANU WORKDIR ARTIFACT`` needs Docker and the network
-for ummanu's packages and the image ``postgres:16``. CHECKOUT is ummanu at ``ci/ummanu.pin``, which
-the run only reads, PASEKA_UMMANU this checkout's binary with ``paseka-engine``, ``paseka-inbox`` and
-``paseka-tg`` beside it, WORKDIR an empty directory and ARTIFACT the directory for the records.
-``python3 ci/ummanu_run.py --pin`` prints the pin once its form is right.
+``python3 ci/ummanu_run.py [--real-model] CHECKOUT PASEKA_UMMANU QB WORKDIR ARTIFACT`` needs Docker
+and the network for ummanu's packages and the image ``postgres:16``. CHECKOUT is ummanu at
+``ci/ummanu.pin``, which the run only reads, PASEKA_UMMANU this checkout's binary with
+``paseka-engine``, ``paseka-inbox`` and ``paseka-tg`` beside it, QB qb's binary at the pin of
+``ecosystem.lock``, WORKDIR an empty directory and ARTIFACT the directory for the records.
+``python3 ci/ummanu_run.py --pin`` prints the pin of ummanu once its form is right.
 
 ``stand`` starts ummanu on loopback: a PostgreSQL container, an instance whose product owner is an
-external client, one product with one project and one issue, a client's token and the MCP server.
-``sprint_scenario`` takes the first sprint with calls of the script, ``chat_scenario`` of
-``ci/ummanu_chat.py`` the second one from the owner's chat through Paseka's daemons. No model runs:
-the dispatcher works with ``--host-mode noop``, the script writes as the sprint's observer and
-``ci/ummanu_script.py`` stands for the assistant's model.
+external client, one product with one project, a client's token and the MCP server. The dispatcher
+works with ``--host-mode noop`` and the script writes as the sprints' observer. ``sprint_scenario``
+takes one sprint with calls of the script, ``chat_scenario`` of ``ci/ummanu_chat.py`` one from the
+owner's chat through Paseka's daemons, where ``ci/ummanu_script.py`` stands for the assistant's model,
+and ``gateway_check`` of ``ci/ummanu_qb.py`` one message through qb to a fake vendor. No model runs.
 
-One line per check; exit 1 when one failed. The records are the MCP answers in order
-(``mcp.jsonl``), the output of each tick, the sprint with its cards and events (``board.json``),
-the server's log and, under ``chat``, what ``ci/ummanu_chat.py`` names. They reach ARTIFACT only after
-a check that no token or password is in them.
+With ``--real-model`` only ``chat_scenario`` runs, and Claude answers through qb with the token in
+CLAUDE_CODE_OAUTH_TOKEN. The run ends itself after REAL_RUN_S.
+
+One line per check, all of them also in the step's summary; exit 1 when one failed. The records are
+the MCP answers in order (``mcp.jsonl``), the output of each tick, the sprint with its cards and
+events (``board.json``), the server's log and, under ``chat`` and ``gateway``, what
+``ci/ummanu_chat.py`` names. They reach ARTIFACT only after a check that no token or password is in
+them.
 """
 
 from __future__ import annotations
@@ -44,6 +49,7 @@ from inbox_load import Failure
 from paseka_evals_pin_check import SHA, one_line
 from stash_seal import write_stash
 from ummanu_chat import chat_scenario
+from ummanu_qb import gateway_check, signed_in
 from ummanu_script import Scripted
 
 ROOT = up.ROOT
@@ -56,6 +62,9 @@ TAIL_LINES = 30
 # The observer's helper imports ummanu and reads one file before it is ready.
 OBSERVER_READY_S = 60.0
 NAME = "stand"
+TOKEN_ENV = "CLAUDE_CODE_OAUTH_TOKEN"
+# Longest a run with the real model takes before its teardown, below the limit of its workflow step.
+REAL_RUN_S = 24 * 60
 
 INSTANCE_YAML = """version: 1
 name: {name}
@@ -168,6 +177,13 @@ def leaks(records: Path, hidden: dict[str, str]) -> list[tuple[str, str]]:
     return found
 
 
+def masked(text: str, hidden: dict[str, str]) -> str:
+    """``text`` with the name of each value of ``hidden`` in its place."""
+    for name, value in hidden.items():
+        text = text.replace(value, f"<{name}>")
+    return text
+
+
 def publish(records: Path, artifact: Path, hidden: dict[str, str]) -> str:
     """Copies the files of ``records`` to ``artifact`` without those that hold a value of
     ``hidden``; a Failure when there is such a file or nothing to copy."""
@@ -223,9 +239,7 @@ class Stand:
     def tail(self, *outputs: str) -> str:
         """The last lines of ``outputs`` without a secret."""
         text = "\n".join("\n".join(o.strip().splitlines()[-TAIL_LINES:]) for o in outputs if o.strip())
-        for name, value in self.hidden.items():
-            text = text.replace(value, f"<{name}>")
-        return text or "no output"
+        return masked(text, self.hidden) or "no output"
 
     def execute(self, title: str, *argv: str | Path, env: dict[str, str] | None = None,
                 timeout: float = 120) -> subprocess.CompletedProcess[str]:
@@ -359,7 +373,7 @@ class Stand:
         return int(published.splitlines()[0].rsplit(":", 1)[1])
 
     def make_instance(self, port: int) -> None:
-        """An instance with one product, its project and its issue, on the database at ``port``."""
+        """An instance with one product and its project, on the database at ``port``."""
         repo = self.work / "project"
         self.run("the project's repository", "git", "init", "--quiet", "--initial-branch", "main", repo)
         files = {"instance.yaml": INSTANCE_YAML.format(name=NAME, data=self.data),
@@ -379,10 +393,8 @@ class Stand:
         # The dispatcher launches no observer whose shell lacks the role's skill.
         self.ummanu("role-skills", "sync", "--product-root", self.checkout,
                     "--targets", "claude-ummanu-observer")
-        owner = ("--role", "po", "--actor", NAME)
-        self.ummanu("product", "create", *owner, "--id", NAME, "--project", NAME, "--title", "Stand")
-        self.ummanu("issue", "create", *owner, "--product", NAME, "--kind", "feature",
-                    "--priority", "P2", "--title", "Take one sprint from opening to close")
+        self.ummanu("product", "create", "--role", "po", "--actor", NAME, "--id", NAME, "--project", NAME,
+                    "--title", "Stand")
 
     def serve(self) -> None:
         with socket.create_server(("127.0.0.1", 0)) as free:
@@ -454,8 +466,8 @@ class Stand:
         board = self.board(sprint)
         (self.records / record).write_text(json.dumps(board, ensure_ascii=False, indent=1),
                                            encoding="utf-8")
-        if not board["cards"] or not board["events"]:
-            raise Failure(f"{len(board['cards'])} cards, {len(board['events'])} events")
+        if not board["events"]:
+            raise Failure(f"{len(board['cards'])} cards, no event")
         return f"{len(board['cards'])} cards, {len(board['events'])} events"
 
     def stop(self) -> str:
@@ -550,6 +562,8 @@ def sprint_scenario(on: Stand, checks: up.Checks, binary: Path) -> None:
     opened: dict[str, str] = {}
 
     def opens() -> str:
+        on.ummanu("issue", "create", "--role", "po", "--actor", NAME, "--product", NAME, "--kind", "feature",
+                  "--priority", "P2", "--title", "Take one sprint from opening to close")
         product = on.call("list_products")["products"][0]
         opened["issue"] = product["issues"][0]["ref"]
         opened["sprint"] = on.write(
@@ -689,6 +703,17 @@ def close_checks(on: Stand, checks: up.Checks, sprint: str, issue: str) -> None:
         checks.run("read_sprint shows the sprint closed", shown)
 
 
+def summarize(checks: up.Checks, hidden: dict[str, str]) -> None:
+    """Appends each check's line to the summary of the workflow's step, if it has one."""
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if path:
+        # More backticks than a model's answer fences with.
+        fence = "`" * 8
+        lines = masked("\n".join(checks.lines), hidden)
+        with open(path, "a", encoding="utf-8") as out:
+            out.write(f"### Sprints through the real ummanu\n\n{fence}text\n{lines}\n{fence}\n")
+
+
 def main(argv: list[str]) -> int:
     if argv == ["--pin"]:
         try:
@@ -697,24 +722,49 @@ def main(argv: list[str]) -> int:
             print(f"{PIN.relative_to(ROOT)}: {e}", file=sys.stderr)
             return 1
         return 0
-    if len(argv) != 4:
+    real = argv[:1] == ["--real-model"]
+    if real:
+        argv = argv[1:]
+    if len(argv) != 5:
         print(__doc__, file=sys.stderr)
         return 2
-    checkout, binary, work, artifact = (Path(a).resolve() for a in argv)
+    checkout, binary, qb, work, artifact = (Path(a).resolve() for a in argv)
+    # Out of the environment before a process starts that would inherit it.
+    token = os.environ.pop(TOKEN_ENV, "").strip()
+    if real and not token:
+        print(f"{TOKEN_ENV} is empty", file=sys.stderr)
+        return 2
+    checks = up.Checks()
+    hidden: dict[str, str] = {}
+    signals = (signal.SIGINT, signal.SIGTERM, signal.SIGALRM)
 
-    def cancelled(*_: object) -> None:
+    def cancelled(number: int, _: object) -> None:
         # Once: a second signal would cut the stand's teardown.
-        for number in (signal.SIGINT, signal.SIGTERM):
-            signal.signal(number, signal.SIG_IGN)
+        for other in signals:
+            signal.signal(other, signal.SIG_IGN)
+        # No print: the signal may have come during one.
+        checks.lines.append(f"FAIL  the run was ended by {signal.Signals(number).name}")
         sys.exit(1)
 
-    for number in (signal.SIGINT, signal.SIGTERM):
+    for number in signals:
         signal.signal(number, cancelled)
-    checks = up.Checks()
-    with stand(checkout, work, artifact, checks) as on:
-        if on is not None:
-            sprint_scenario(on, checks, binary)
-            chat_scenario(on, checks, binary.parent, Scripted(on.work / "qb.sock"))
+    if real:
+        signal.alarm(REAL_RUN_S)
+    try:
+        with stand(checkout, work, artifact, checks) as on:
+            if on is not None:
+                hidden = on.hidden
+                if real:
+                    with signed_in(on, checks, qb, token) as model:
+                        if model is not None:
+                            chat_scenario(on, checks, binary.parent, model)
+                    signal.alarm(0)
+                else:
+                    sprint_scenario(on, checks, binary)
+                    chat_scenario(on, checks, binary.parent, Scripted(on.work / "qb.sock"))
+                    gateway_check(on, checks, binary.parent, qb)
+    finally:
+        summarize(checks, hidden)
     print(f"{len(checks.passed)} checks passed, {len(checks.failed)} failed", flush=True)
     return 1 if checks.failed else 0
 
