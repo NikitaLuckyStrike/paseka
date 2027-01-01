@@ -1,8 +1,9 @@
 //! `paseka-ummanu`: the connection to ummanu, whose product owner the assistant can be (ADR-0204).
 //! `check` asks ummanu's server for the products and the open sprints and prints one line: their
 //! numbers on stdout, or on stderr the reason it could not and what to do. With no argument, as
-//! the hive's series starts it, or with `run`, it has the engine work on the questions that wait
-//! for the assistant and prints one line, also when ummanu or the engine is away. `register` makes
+//! the hive's series starts it, or with `run`, it gives the questions that wait for the owner to the
+//! owner inbox, has the engine work on those that wait for the assistant and prints one line on
+//! stdout, a failed run also on stderr, so the card's report says why it failed. `register` makes
 //! that series through the hive's CLI, or stops it while the integration is off, and `unregister`
 //! stops it; `--version` prints the build identity.
 
@@ -56,7 +57,10 @@ fn main() -> ExitCode {
             ))),
         ),
         Command::Check => ("check", config().and_then(|config| check(&config))),
-        Command::Run => ("run", config().and_then(|config| run(&config))),
+        Command::Run => (
+            "run",
+            config().and_then(|config| run(&config, path.as_deref())),
+        ),
         Command::Register(cron) => (
             "register",
             config().and_then(|config| register(&config, &cron)),
@@ -73,7 +77,12 @@ fn main() -> ExitCode {
         }
         Ok(None) => ExitCode::SUCCESS,
         Err((code, reason)) => {
-            let _ = writeln!(std::io::stderr(), "paseka-ummanu {verb}: {reason}");
+            let line = format!("paseka-ummanu {verb}: {reason}");
+            // The hive makes the card's report from stdout.
+            if verb == "run" {
+                let _ = writeln!(std::io::stdout(), "{line}");
+            }
+            let _ = writeln!(std::io::stderr(), "{line}");
             ExitCode::from(code)
         }
     }
@@ -126,13 +135,14 @@ fn check(config: &Config) -> Outcome {
     ummanu::check(&settings).map(Some).map_err(failed)
 }
 
-fn run(config: &Config) -> Outcome {
+/// One run with the settings of `config`, read from the file `path` of `--config`.
+fn run(config: &Config, path: Option<&Path>) -> Outcome {
     let Some(settings) = ummanu_run::Settings::read(config, &env).map_err(|e| refused(&e))? else {
         return Ok(Some(
             "the ummanu integration is off: ummanu.url is unset".to_owned(),
         ));
     };
-    ummanu_run::run(&settings).map(Some).map_err(failed)
+    ummanu_run::run(&settings, path).map(Some).map_err(failed)
 }
 
 /// Makes the run's series on `cron` with this binary as its script; while the integration is off it

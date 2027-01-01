@@ -1970,8 +1970,9 @@ fn route_of<'a>(run: &'a Run, session: &'a Session, default: &'a String) -> &'a 
     }
 }
 
-/// The ephemeral context of `run`: the caller's, then in an owner turn the recall of the
-/// garden of `garden` for its prompt, the text of its facts (ADR-0156), joined by a blank line.
+/// The ephemeral context of `run`: the caller's, then in an owner turn outside the sessions of
+/// ummanu's sprints the recall of the garden of `garden` for its prompt, the text of its facts
+/// (ADR-0156), joined by a blank line.
 /// A failed or late recall is one stderr line and no facts, and the turn goes on. The trace's
 /// `garden` probe keeps its key `pointers` for the number of recalled facts. With `engine.trace_file` or
 /// `engine.events_file` set, also the trace of the turn `next` on `route`, its `turn` line
@@ -1988,7 +1989,7 @@ fn turn_context(
 ) -> (Option<String>, Option<Trace>) {
     let mut probe = None;
     let recalled = garden
-        .filter(|_| run.sender == Sender::Owner)
+        .filter(|_| run.sender == Sender::Owner && !ummanu::is_sprint_session(&run.session))
         .and_then(|garden| {
             let start = trace::now();
             let found = garden_prompt::recall(garden, &run.prompt);

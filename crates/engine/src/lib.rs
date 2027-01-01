@@ -13,6 +13,7 @@ pub mod aim_run;
 pub mod aim_sources;
 pub mod archive;
 mod c6;
+mod child;
 pub mod compress;
 pub mod config;
 pub mod day_meetings;
@@ -44,6 +45,7 @@ pub mod tools;
 pub mod trace;
 pub mod turn_tokens;
 pub mod ummanu;
+pub mod ummanu_owner;
 pub mod ummanu_run;
 #[cfg(feature = "web")]
 pub mod web;
