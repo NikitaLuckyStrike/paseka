@@ -12,6 +12,7 @@ pub mod aim_people;
 pub mod aim_run;
 pub mod aim_sources;
 pub mod archive;
+mod c6;
 pub mod compress;
 pub mod config;
 pub mod day_meetings;
@@ -42,6 +43,7 @@ pub mod tools;
 pub mod trace;
 pub mod turn_tokens;
 pub mod ummanu;
+pub mod ummanu_run;
 #[cfg(feature = "web")]
 pub mod web;
 pub mod weekly_limit;

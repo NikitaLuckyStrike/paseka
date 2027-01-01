@@ -232,6 +232,13 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   of one message later than its current handover and fills `message_ref` itself. A new action
   is a row of `ACTIONS`, not a tool of its own: the engine is close to its budgets. Tests:
   `tests/ummanu_tool.rs`, and `tests/ummanu_answer.rs` for the owner's answer.
+- The run over ummanu's questions (`src/ummanu_run.rs`, `paseka-ummanu run`, ADR-0204 sections 2 and
+  3) is an owner-designed addition, not a port; `paseka-engine` never calls it. It starts turns over C6
+  in the sessions of `ummanu::session_key` and keeps what it started in `ummanu_run.json`. `RULES` is
+  the whole input but the list of `Question::shown`: never add a text of the board to it. `Stop` alone
+  says what exits 0. Its deadlines together stay under 60 s. A C6 call of a program of this package
+  goes through `c6::call`. Tests: `tests/ummanu_run.rs`, the binary against `tests/fake_ummanu/` and a
+  real `serve`.
 - The goals' run (`src/aim_run.rs`, `src/aim_sources.rs`, `src/aim_explore.rs`,
   `src/aim_people.rs`, the binary `src/bin/paseka-aims.rs`, ADR-0189 sections 10 and 11 and its
   amendments of 2026-12-19, ADR-0193 section 12) is an owner-designed addition, not a port.
