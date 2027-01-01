@@ -145,7 +145,7 @@ impl World {
 
 /// Waits until the session `key` has run a turn and runs none.
 fn finished(engine: &Engine, key: &str) {
-    until(&format!("the end of the turn of {key}"), || {
+    until("the end of the session's turn", || {
         let status = status(&engine.socket, key, None);
         (!status.running && status.last_turn.is_some()).then_some(())
     });
@@ -269,6 +269,19 @@ fn a_wait_starts_three_turns_twenty_minutes_apart_and_a_new_wait_starts_over() {
     assert_eq!(run(), 5);
     let state: Value = serde_json::from_slice(&world.state().unwrap()).unwrap();
     assert_eq!(state["questions"], json!([]));
+}
+
+#[test]
+fn the_second_run_after_a_start_starts_the_question_again_when_it_begins_a_little_early() {
+    let world = world(vec![decision()], replies(2));
+    let engine = world.engine();
+    let run = || world.run_and_wait(&engine, &[Some("sprint:4")]);
+
+    assert_eq!(run(), 1);
+    world.age(600);
+    assert_eq!(run(), 1);
+    world.age(545);
+    assert_eq!(run(), 2);
 }
 
 #[test]

@@ -208,7 +208,12 @@ fn a_token_the_server_repeats_is_in_no_output() {
 
 #[test]
 fn a_usage_error_and_a_refused_config_exit_2() {
-    let wrong: [&[&str]; 3] = [&[], &["check", "--config"], &["check", "now"]];
+    let wrong: [&[&str]; 4] = [
+        &["now"],
+        &["check", "--config"],
+        &["check", "now"],
+        &["run", "--cron", "* * * * *"],
+    ];
     for args in wrong {
         let (status, _, stderr) = run(args);
         assert_eq!(status, 2, "{args:?}");

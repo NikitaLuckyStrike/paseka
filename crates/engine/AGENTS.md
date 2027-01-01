@@ -233,8 +233,14 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   in the sessions of `ummanu::session_key` and keeps what it started in `ummanu_run.json`. `RULES` is
   the whole input but the list of `Question::shown`: never add a text of the board to it. `Stop` alone
   says what exits 0. Its deadlines together stay under 60 s. A C6 call of a program of this package
-  goes through `c6::call`. Tests: `tests/ummanu_run.rs`, the binary against `tests/fake_ummanu/` and a
-  real `serve`.
+  goes through `c6::call`. `register` and `unregister` keep its series in `ummanu_series.json`, which a
+  run never writes. Tests: `tests/ummanu_run.rs`, the binary against `tests/fake_ummanu/` and a real
+  `serve`, and `tests/ummanu_series.rs`.
+- A hive series that runs a program of this package (`src/hive_series.rs`, ADR-0189 section 11,
+  ADR-0204 section 2) is made and stopped only through `hive_series::Series`; the program gives its
+  card's texts and a `Keeper`, the file that keeps the series. The hive starts a script with no
+  argument, so no argument means `run`. Tests use the scripted hive CLI of `tests/fake_hive/`
+  (`mod fake_gateway; mod fake_hive;`).
 - The goals' run (`src/aim_run.rs`, `src/aim_sources.rs`, `src/aim_explore.rs`,
   `src/aim_people.rs`, the binary `src/bin/paseka-aims.rs`, ADR-0189 sections 10 and 11 and its
   amendments of 2026-12-19, ADR-0193 section 12) is an owner-designed addition, not a port.
@@ -258,8 +264,8 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   through `aim_people`. Names the garden does not know wait in `aims_run.json` for
   `aim_people::WAIT` and cost no second model request; a failure of the pass is a line of the
   outcome and never fails the run, and no outcome holds a name. A later change of a goal's text
-  does not look for its people again. `register` and `unregister` make and stop its Hive series
-  through the hive's CLI. Tests: `tests/aim_run.rs`, `tests/aim_sources.rs`,
+  does not look for its people again. `register` and `unregister` make and stop its Hive series,
+  kept in `aims_run.json`. Tests: `tests/aim_run.rs`, `tests/aim_sources.rs`,
   `tests/aim_explore.rs`, `tests/aims_eval.rs` and the unit tests of `aim_run`.
 - The core's prompts (`src/prompt/store.rs`, ADR-0138) are an owner-designed addition, not a
   port: the code holds only the seeds (`prompt::core`: the six safeguards and meta-skills and

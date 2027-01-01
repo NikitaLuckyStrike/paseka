@@ -52,7 +52,7 @@ shares the settings, the client and the lines that explain a refusal, and never 
 - The token is in no output. The check prints no text of the server but the code and the message of a
   tool error, with the token and every credential shape masked, on one line and cut to 300 characters
   each. Implemented.
-- `paseka-ummanu run [--config PATH]` looks at the board once (module `ummanu_run`): it calls
+- `paseka-ummanu [run] [--config PATH]` looks at the board once (module `ummanu_run`): it calls
   `open_questions`, starts the turns of section 3 and prints one line, within 60 s in all.
   Implemented.
 - A run that finds ummanu or the engine down, silent or stopping, or ummanu's board
@@ -60,7 +60,17 @@ shares the settings, the client and the lines that explain a refusal, and never 
   questions up. So does a run without `ummanu.url`. What somebody has to repair (a refused token,
   another server, a state file it cannot use, any other refusal) exits 1 with one line on stderr, a
   refused config 2. Implemented.
-- A hive series, made as `paseka-aims register` makes one, starts the run. Not implemented.
+- A hive series starts the run. `paseka-ummanu register [--config PATH] [--cron EXPR]` makes it through
+  the hive's CLI as `paseka-aims register` makes its own (ADR-0189 section 11, module `hive_series`),
+  every ten minutes by default, with the delivery `local`. Its script is this binary, which the hive
+  starts with no argument: that is `run`, with the config file of the dispatcher's environment.
+  Repeated, `register` answers the same series; on another schedule it stops the series and makes the
+  next. `paseka-ummanu unregister` stops it. `ummanu_series.json` beside `engine.journal` keeps its card,
+  its schedule and the number of series stopped, and no run writes it. Implemented.
+- Without `ummanu.url` `register` makes nothing: it stops a kept series and says so, or prints nothing,
+  and exits 0. Without a hive it can use it exits 2 with one line that names the setting. Implemented.
+- `deploy/bootstrap.sh` calls `register` after the goals' run's, under the same conditions. A failure is
+  one line with the command to run by hand and leaves the install as it is. Implemented.
 
 ### 3. Where a question is answered
 
@@ -72,8 +82,9 @@ is never a turn of the owner's chat, and its text reaches no chat. `ummanu::sess
 - A run starts at most one turn in a session, for all its questions that are due, and none while the
   session has a turn running or queued.
 - A question is due once for each wait, which its reference, `waiting_since` and
-  `owner_answer_recorded` name, and again 20 minutes after the last start while it still waits, three
-  times in all. A question that waits for the owner starts nothing.
+  `owner_answer_recorded` name, and again on the second run of the series after the last start while it
+  still waits, three times in all: 20 minutes less a minute, since a run may begin a little early. A
+  question that waits for the owner starts nothing.
 - `ummanu_run.json` beside `engine.journal` counts the starts of the questions on the board. It is
   written after the engine took a turn, so a turn whose answer was lost may be started once more.
 - The input begins as a background event does, so the archive and the night do not take it for the
@@ -115,7 +126,7 @@ board, each with an id that makes it arrive once. Not implemented.
 
 ## Consequences
 
-- An install without `[ummanu] url` gains one binary on disk and nothing that runs.
+- An install without `[ummanu] url` gains one binary on disk and nothing that runs between installs.
 - The MCP client of the engine tells a `401` from the other refusals, which the check needs; the texts
   the engine shows of a failed server are unchanged.
 - Every call to ummanu waits for a server that may be behind a tunnel, so each caller bounds the whole

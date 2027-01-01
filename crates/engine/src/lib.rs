@@ -24,6 +24,7 @@ pub mod garden;
 pub mod gateway;
 pub mod goals;
 pub mod hive;
+pub mod hive_series;
 pub mod images;
 pub mod jobs;
 pub mod journal;
