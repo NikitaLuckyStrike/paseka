@@ -15,7 +15,10 @@ use std::process::Command;
 
 use fake_gateway::Scratch;
 use fake_hive::{recorded, scripted_hive};
-use fake_ummanu::{Board, FakeUmmanu, TOKEN, assert_says, save_token, tables};
+use fake_ummanu::{
+    Board, Exited, FakeUmmanu, TOKEN, assert_passed, assert_refused, assert_says, run_to_end,
+    save_token, tables,
+};
 use paseka_engine::ummanu_run;
 
 const BIN: &str = env!("CARGO_BIN_EXE_paseka-ummanu");
@@ -55,29 +58,24 @@ impl World {
     }
 
     /// The exit status, stdout and stderr of the binary with `args` and the config.
-    fn run(&self, args: &[&str]) -> (i32, String, String) {
-        let mut command = Command::new(BIN);
-        command
-            .env_clear()
-            .args(args)
-            .arg("--config")
-            .arg(self.config());
-        finished(&mut command)
+    fn run(&self, args: &[&str]) -> Exited {
+        run_to_end(
+            Command::new(BIN)
+                .env_clear()
+                .args(args)
+                .arg("--config")
+                .arg(self.config()),
+        )
     }
 
     /// The stdout of the binary with `args`, which has to pass.
     fn passed(&self, args: &[&str]) -> String {
-        let (code, stdout, stderr) = self.run(args);
-        assert_eq!((code, stderr.as_str()), (0, ""), "{stdout}");
-        stdout
+        assert_passed(self.run(args))
     }
 
     /// The one line on stderr of the binary with `args`, which has to exit 2.
     fn refused(&self, args: &[&str]) -> String {
-        let (code, stdout, stderr) = self.run(args);
-        assert_eq!((code, stdout.as_str()), (2, ""), "{stderr}");
-        assert_eq!(stderr.lines().count(), 1, "{stderr}");
-        stderr
+        assert_refused(self.run(args), 2)
     }
 
     /// The arguments of each call of the hive's CLI so far.
@@ -91,16 +89,6 @@ fn hive_table(command: &str, config: &Path) -> String {
     format!(
         "[hive_mcp]\nhive_command = \"{command}\"\nhive_config = \"{}\"\n",
         config.display()
-    )
-}
-
-/// The exit status, stdout and stderr of `command`.
-fn finished(command: &mut Command) -> (i32, String, String) {
-    let out = command.output().unwrap();
-    (
-        out.status.code().unwrap(),
-        String::from_utf8(out.stdout).unwrap(),
-        String::from_utf8(out.stderr).unwrap(),
     )
 }
 
@@ -136,10 +124,11 @@ fn register_makes_one_series_every_ten_minutes_whose_script_is_a_run() {
     }
 
     // The hive starts a script without arguments.
-    let mut script = Command::new(flag(&calls[0], "--script"));
-    script.env_clear().env("PASEKA_CONFIG", world.config());
-    let (code, stdout, stderr) = finished(&mut script);
-    assert_eq!((code, stderr.as_str()), (0, ""), "{stdout}");
+    let stdout = assert_passed(run_to_end(
+        Command::new(flag(&calls[0], "--script"))
+            .env_clear()
+            .env("PASEKA_CONFIG", world.config()),
+    ));
     assert_says(&stdout, &["questions for the assistant 0"]);
 }
 

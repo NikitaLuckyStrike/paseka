@@ -13,27 +13,22 @@ use std::process::Command;
 
 use fake_gateway::Scratch;
 use fake_mcp::{FakeMcp, Reply, Spec};
-use fake_ummanu::{Board, FakeUmmanu, TOKEN, assert_says, config, product, save_token, sprint};
+use fake_ummanu::{
+    Board, Exited, FakeUmmanu, TOKEN, assert_passed, assert_refused, assert_says, config, product,
+    run_to_end, save_token, sprint,
+};
 
 const BIN: &str = env!("CARGO_BIN_EXE_paseka-ummanu");
 
 /// The exit status, stdout and stderr of the binary with `args` and no environment.
-fn run(args: &[&str]) -> (i32, String, String) {
-    let out = Command::new(BIN).args(args).env_clear().output().unwrap();
-    (
-        out.status.code().unwrap(),
-        String::from_utf8(out.stdout).unwrap(),
-        String::from_utf8(out.stderr).unwrap(),
-    )
+fn run(args: &[&str]) -> Exited {
+    run_to_end(Command::new(BIN).args(args).env_clear())
 }
 
 /// The one line on stderr of a check with the config at `path`, which has to exit `code` and
 /// leave stdout empty.
 fn refused(path: &Path, code: i32) -> String {
-    let (status, stdout, stderr) = run(&["check", "--config", path.to_str().unwrap()]);
-    assert_eq!((status, stdout.as_str()), (code, ""), "{stderr}");
-    assert_eq!(stderr.lines().count(), 1, "{stderr}");
-    stderr
+    assert_refused(run(&["check", "--config", path.to_str().unwrap()]), code)
 }
 
 /// The line of a check of the server at `url` with the right token, which has to fail.
@@ -59,9 +54,8 @@ fn a_passed_check_prints_the_address_and_counts_every_product_and_open_sprint() 
     save_token(&dir, &format!("{TOKEN}\n"));
     let path = config(&dir, &ummanu.server.url());
 
-    let (status, stdout, stderr) = run(&["check", "--config", path.to_str().unwrap()]);
+    let stdout = assert_passed(run(&["check", "--config", path.to_str().unwrap()]));
 
-    assert_eq!((status, stderr.as_str()), (0, ""));
     let url = ummanu.server.url();
     assert_eq!(
         stdout,
