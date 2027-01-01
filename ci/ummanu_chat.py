@@ -390,7 +390,7 @@ def open_in_chat(chat: Chat, checks: up.Checks) -> bool:
         words = (*GOAL_WORDS, *ITEM_WORDS)
         answer = answered(chat.say(OPENING)[1], lambda text: opened() or not lacking(text, words))
         if chat.sprint:
-            raise Failure(f"{chat.sprint} is open before the owner agreed; the bot answered: {answer}")
+            raise Failure(f"{chat.sprint} was opened without being shown first; the bot answered: {answer}")
         if missing := lacking(answer, words):
             raise Failure(f"the answer does not show {missing}: {answer}")
         return answer

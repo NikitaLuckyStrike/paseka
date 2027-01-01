@@ -36,15 +36,16 @@ ENDED = re.compile(r"info: gateway: turn \S+ of \S+: (.+)")
 ANSWERED = re.compile(r"(end|tool_use|max_tokens) on ")
 # The engine left the turn.
 LEFT = ("cancelled", "client gone")
-# The errors after which the engine sends the step again, and how often it does
-# (`transient_wait` and `MAX_STEP_RETRIES` of crates/engine/src/agent.rs).
-TRANSIENT = re.compile(r"(overloaded|unavailable)\b")
+# The errors that stay when the step is sent again. An end like `no login left` does not name the
+# class that the engine gets, which may be a passing overload.
+FINAL = re.compile(r"(auth|no_route|no_login_for_tag)\b")
+# How often the engine sends a step again (`MAX_STEP_RETRIES` of crates/engine/src/agent.rs).
 RESENDS = 3
 
 
 def unanswered(log: str) -> str:
-    """The refusal or the error of the gateway in its ``log`` that the engine does not get over by
-    sending the step again, empty without one."""
+    """The line of the gateway's ``log`` that ends the scenario, empty without one: an error that stays
+    when sent again, or the failed turn that follows ``RESENDS`` others without an answer between."""
     failed = 0
     for line in log.splitlines():
         if line.startswith("error: "):
@@ -56,7 +57,7 @@ def unanswered(log: str) -> str:
             failed = 0
             continue
         failed += 1
-        if failed > RESENDS or not TRANSIENT.match(ended[1]):
+        if failed > RESENDS or FINAL.match(ended[1]):
             return line
     return ""
 

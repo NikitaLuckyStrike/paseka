@@ -43,17 +43,25 @@ class Unanswered(unittest.TestCase):
         log = turns("tool_use on anthropic-1", "cancelled", "client gone", "end on anthropic-1")
         self.assertEqual(ummanu_qb.unanswered("info: qb gateway: listening\n" + log), "")
 
-    def test_a_refusal_and_an_error_that_is_not_sent_again_are_named_at_once(self):
-        for end in ("refusal on anthropic-1", "auth (dead)", "bad_request", "qbd failed",
-                    "quota_exhausted (rate_limited)"):
+    def test_an_error_that_stays_when_sent_again_is_a_problem_at_once(self):
+        for end in ("auth", "auth (all_dead)", "no_route (all_dead)", "no_login_for_tag (all_dead)"):
             with self.subTest(end):
                 log = turns("end on anthropic-1", end, "end on anthropic-1")
-                self.assertIn(end, ummanu_qb.unanswered(log))
+                self.assertTrue(ummanu_qb.unanswered(log).endswith(f": {end}"))
 
-    def test_an_overload_is_a_problem_once_the_engine_gives_up(self):
-        again = ["overloaded (no candidate)"] * ummanu_qb.RESENDS
-        self.assertEqual(ummanu_qb.unanswered(turns(*again, "end on anthropic-1", *again)), "")
-        self.assertIn("unavailable", ummanu_qb.unanswered(turns(*again, "unavailable")))
+    def test_another_failed_end_is_a_problem_at_the_fourth_in_a_row(self):
+        for end in ("no login left", "out of attempts", "overloaded", "unavailable (all_dead)",
+                    "bad_request", "context_too_long", "quota_exhausted (all_exhausted)", "qbd failed",
+                    "refusal on anthropic-1"):
+            with self.subTest(end):
+                self.assertEqual(ummanu_qb.unanswered(turns(end, "end on anthropic-1")), "")
+                self.assertEqual(ummanu_qb.unanswered(turns(*[end] * 3, "tool_use on anthropic-1", end)), "")
+                self.assertEqual(ummanu_qb.unanswered(turns(*[end] * 4)), turns(*[end] * 4).splitlines()[3])
+
+    def test_failed_ends_of_different_kinds_count_together(self):
+        mixed = ["no login left", "out of attempts", "no login left", "out of attempts"]
+        self.assertEqual(ummanu_qb.unanswered(turns(*mixed[:2], "end on anthropic-1", *mixed[2:])), "")
+        self.assertIn("out of attempts", ummanu_qb.unanswered(turns(*mixed)))
 
     def test_an_error_line_of_the_gateway_is_a_problem(self):
         self.assertEqual(ummanu_qb.unanswered("error: qb: no such file\n"), "error: qb: no such file")
