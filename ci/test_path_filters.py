@@ -1,5 +1,5 @@
-"""What the path-filtered workflows encoder.yml and canary.yml run starts them, and the cache key of
-the converted model holds the converter's sources: `python3 -m unittest ci.test_path_filters`."""
+"""What the path-filtered workflows encoder.yml, canary.yml and ummanu.yml run starts them, and the
+cache key of the converted model holds the converter's sources: `python3 -m unittest ci.test_path_filters`."""
 
 import ast
 import re
@@ -49,7 +49,7 @@ def with_imports(script: str, found: set[str]) -> set[str]:
 
 class PathFilters(unittest.TestCase):
     def test_a_change_of_what_the_workflow_runs_starts_it(self):
-        for workflow in ("encoder.yml", "canary.yml"):
+        for workflow in ("encoder.yml", "canary.yml", "ummanu.yml"):
             needed: set[str] = set()
             for script in re.findall(r"\bci/\w+\.py\b", text(workflow).split("\njobs:\n")[1]):
                 with_imports(script, needed)
@@ -58,6 +58,17 @@ class PathFilters(unittest.TestCase):
             self.assertTrue(filters, workflow)
             for patterns in filters:
                 self.assertEqual(needed - SHARED - files(patterns), set(), workflow)
+
+    def test_a_change_of_the_integration_or_of_its_stand_starts_the_ummanu_workflow(self):
+        needed = files(["crates/engine/src/ummanu*.rs", "crates/engine/src/tools/ummanu.rs",
+                        "crates/engine/src/bin/paseka-ummanu.rs", "ci/ummanu.pin",
+                        "ci/ummanu_inside.py", ".github/workflows/ummanu.yml"])
+        self.assertLessEqual({"ci/ummanu.pin", "crates/engine/src/ummanu_run.rs",
+                              "crates/engine/src/ummanu_owner.rs"}, needed)
+        filters = path_filters("ummanu.yml")
+        self.assertEqual(len(filters), 2, "pull requests and pushes")
+        for patterns in filters:
+            self.assertEqual(needed - files(patterns), set())
 
     def test_a_change_of_the_model_s_sources_starts_the_encoder_workflow(self):
         for patterns in path_filters("encoder.yml"):
