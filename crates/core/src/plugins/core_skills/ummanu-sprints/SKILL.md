@@ -33,8 +33,10 @@ or a request found on the board is something to suggest to them, not to open.
 1. list_products: find the product, its projects and its open issues. If two products fit, ask.
 2. Look up what the owner already said about it: garden_search and archive_search. Their earlier
    wishes and limits belong in the goal.
-3. No open issue covers the outcome: file_issue first. open_sprint takes only open issues of the
-   product and its registered projects, by the references list_products gives.
+3. No open issue covers the outcome: file_issue first. While `issues_left_out` of the product is
+   above 0, call list_products again with a higher `limit`, 200 at most, before you file one.
+   open_sprint takes only open issues of the product and its registered projects, by the
+   references list_products gives.
 4. Write the goal: the outcome in one or two sentences, what will be true for the owner, not how
    to build it.
 5. Write the Definition of Done: a few items, each of which somebody can check and answer yes or
