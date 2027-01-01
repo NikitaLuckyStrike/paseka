@@ -4,6 +4,7 @@
 
 #![allow(dead_code, reason = "each test crate uses its own part of the helpers")]
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -141,18 +142,30 @@ impl World {
         fs::read(self.dir.path(FILE)).ok()
     }
 
-    /// Moves every start of the state file `seconds` into the past.
+    /// Moves every start of the state file of the turns `seconds` into the past.
     pub(crate) fn age(&self, seconds: i64) {
-        let mut state: Value = serde_json::from_slice(&self.state().unwrap()).unwrap();
-        for entry in state["questions"].as_array_mut().unwrap() {
-            entry["last_at"] = (entry["last_at"].as_i64().unwrap() - seconds).into();
+        self.age_file(FILE, ("questions", "last_at"), seconds);
+    }
+
+    /// Moves the time `name` of each of the `entries` of the state file `file` `seconds` into the
+    /// past.
+    pub(crate) fn age_file(&self, file: &str, (entries, name): (&str, &str), seconds: i64) {
+        let path = self.dir.path(file);
+        let mut state: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        for entry in state[entries].as_array_mut().unwrap() {
+            entry[name] = (entry[name].as_i64().unwrap() - seconds).into();
         }
-        fs::write(self.dir.path(FILE), state.to_string()).unwrap();
+        fs::write(path, state.to_string()).unwrap();
     }
 
     /// Changes the first question of the board.
     pub(crate) fn change(&self, name: &str, value: Value) {
         self.ummanu.board.lock().unwrap().questions[0][name] = value;
+    }
+
+    /// Changes the first sprint of the board.
+    pub(crate) fn change_sprint(&self, name: &str, value: Value) {
+        self.ummanu.board.lock().unwrap().sprints[0][name] = value;
     }
 
     /// The `paseka-inbox` beside the copy.
@@ -187,6 +200,22 @@ impl World {
             .filter(|s| s.body["params"]["name"] == "read_card")
             .count()
     }
+}
+
+/// Asserts that the payload of `event` has the fields of the contract's example of its kind.
+#[track_caller]
+pub(crate) fn assert_fields_of_the_contract(event: &Value) {
+    let kind = event["kind"].as_str().unwrap();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "../../contracts/fixtures/c1/valid/root.{kind}.json"
+    ));
+    let fixture: Value = serde_json::from_slice(&fs::read(fixture).unwrap()).unwrap();
+    let wanted: Value =
+        serde_json::from_slice(fixture["payload"].as_str().unwrap().as_bytes()).unwrap();
+    let fields = |payload: &Value| -> BTreeSet<String> {
+        payload.as_object().unwrap().keys().cloned().collect()
+    };
+    assert_eq!(fields(&event["payload"]), fields(&wanted));
 }
 
 /// Waits until the session `key` has run a turn and runs none.

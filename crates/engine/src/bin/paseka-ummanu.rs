@@ -1,11 +1,11 @@
 //! `paseka-ummanu`: the connection to ummanu, whose product owner the assistant can be (ADR-0204).
 //! `check` asks ummanu's server for the products and the open sprints and prints one line: their
 //! numbers on stdout, or on stderr the reason it could not and what to do. With no argument, as
-//! the hive's series starts it, or with `run`, it gives the questions that wait for the owner to the
-//! owner inbox, has the engine work on those that wait for the assistant and prints one line on
-//! stdout, a failed run also on stderr, so the card's report says why it failed. `register` makes
-//! that series through the hive's CLI, or stops it while the integration is off, and `unregister`
-//! stops it; `--version` prints the build identity.
+//! the hive's series starts it, or with `run`, it gives the questions that wait for the owner and the
+//! ends and stalls of sprints to the owner inbox, has the engine work on the questions that wait for
+//! the assistant and prints one line on stdout, a failed run also on stderr, so the card's report
+//! says why it failed. `register` makes that series through the hive's CLI, or stops it while the
+//! integration is off, and `unregister` stops it; `--version` prints the build identity.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(not(test), warn(clippy::disallowed_methods))]

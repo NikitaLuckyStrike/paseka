@@ -138,11 +138,23 @@ pub(crate) fn product(name: &str, issues: usize) -> Value {
     json!({"ref": format!("product:{name}"), "title": name, "projects": [name], "issues": issues})
 }
 
-/// The sprint `sprint:<number>` in `status`.
+/// The sprint `sprint:<number>` in `status` with one card at work, as `read_sprint` shows it and
+/// with its `opened_at`.
 pub(crate) fn sprint(number: u64, status: &str) -> Value {
     json!({"ref": format!("sprint:{number}"), "goal": "A customer can pay by card.",
            "status": status, "opened_at": "2030-01-02T03:04:05Z",
-           "progress": {"met": 1, "total": 2, "share": 0.5}})
+           "definition_of_done": {"text": null, "items": [
+               {"id": "pay", "text": "A test payment succeeds.", "state": "met",
+                "evidence": "shop-7"},
+               {"id": "declined", "text": "A declined card shows its reason.", "state": "open",
+                "evidence": null}]},
+           "progress": {"met": 1, "total": 2, "share": 0.5},
+           "budget": {"total": 0, "signal_reached": false, "hard_reached": false},
+           "allowed_productions": [], "owner_decisions": [], "current_cards": ["shop-8"],
+           "resume": null,
+           "cards": [{"ref": "shop-8", "title": "Show why a card was declined", "kind": "code",
+                      "state": "in_progress", "archived": false, "dod_item": "declined"}],
+           "comments": {"items": [], "left_out": 0}})
 }
 
 /// The card `reference` of `kind` in the sprint `sprint`, which waits for the client and touches no
@@ -150,7 +162,8 @@ pub(crate) fn sprint(number: u64, status: &str) -> Value {
 pub(crate) fn question(reference: &str, kind: &str, sprint: Option<&str>) -> Value {
     json!({"ref": reference, "kind": kind, "title": "Which provider?", "sprint": sprint,
            "touches_production": "none", "waiting_since": "2030-01-02T03:04:05Z",
-           "waits_for": "client", "owner_answer_recorded": false})
+           "waits_for": "client", "owner_answer_recorded": false,
+           "handover": null, "owner_answer": null})
 }
 
 /// The [`question`] `card`, which waits for the owner since [`HANDED_AT`] by the handover `event`.
@@ -303,7 +316,10 @@ fn list_sprints(board: &Board, arguments: &Value) -> Value {
         .sprints
         .iter()
         .filter(|sprint| status == "all" || sprint["status"] == status)
-        .cloned()
+        .map(|sprint| {
+            json!({"ref": sprint["ref"], "goal": sprint["goal"], "status": sprint["status"],
+                   "opened_at": sprint["opened_at"], "progress": sprint["progress"]})
+        })
         .collect();
     let (sprints, left_out) = cut(&listed, arguments);
     json!({"sprints": sprints, "left_out": left_out})
@@ -350,15 +366,20 @@ fn found<'a>(items: &'a [Value], wanted: &str) -> Result<&'a Value, Refused> {
 fn read_card(board: &Board, arguments: &Value) -> Result<Value, Refused> {
     let wanted = text(arguments, "ref");
     if board.settled.iter().any(|settled| settled == wanted) {
-        return Ok(json!({"ref": wanted, "state": "Done"}));
+        return Ok(json!({"ref": wanted, "state": "done", "handover": null, "owner_answer": null}));
     }
     let mut card = found(&board.questions, wanted)?.clone();
-    card["state"] = "In progress".into();
+    card["state"] = "in_progress".into();
     Ok(card)
 }
 
 fn read_sprint(board: &Board, arguments: &Value) -> Result<Value, Refused> {
-    found(&board.sprints, text(arguments, "ref")).cloned()
+    let mut sprint = found(&board.sprints, text(arguments, "ref"))?.clone();
+    sprint
+        .as_object_mut()
+        .expect("a sprint")
+        .remove("opened_at");
+    Ok(sprint)
 }
 
 /// The answer of the write `tool`, which takes the arguments `wanted`, after `change` made it: the

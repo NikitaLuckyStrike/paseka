@@ -122,6 +122,15 @@ fn register_makes_one_series_every_ten_minutes_whose_script_is_a_run() {
     ] {
         assert_eq!(flag(&calls[0], name), value);
     }
+    let goal = flag(&calls[0], "--goal");
+    assert_says(
+        goal,
+        &[
+            "work on the questions",
+            "owner's questions",
+            "end of sprints",
+        ],
+    );
 
     // The hive starts a script without arguments.
     let stdout = assert_passed(run_to_end(

@@ -53,14 +53,14 @@ shares the settings, the client and the lines that explain a refusal, and never 
   tool error, with the token and every credential shape masked, on one line and cut to 300 characters
   each. Implemented.
 - `paseka-ummanu [run] [--config PATH]` looks at the board once (module `ummanu_run`): it calls
-  `open_questions`, hands the owner's questions over (section 6), starts the turns of section 3 and
-  prints one line, within 60 s in all. The line counts the questions for the assistant, the turns
-  started, the sessions still at work, the questions for the owner and those handed over; then it gives
-  the first reason of each part that something was away or failed. No title or reason of a card is in it.
-  Implemented.
-- Neither part holds the other up: each goes on when the other one stops. The owner's questions have
-  the first 30 s of a run, the board included, and the last wait for the engine ends after 45 s.
-  Implemented.
+  `open_questions`, hands the owner's questions over and follows the sprints (section 6), starts the
+  turns of section 3 and prints one line, within 60 s in all. The line counts the questions for the
+  assistant, the turns started, the sessions still at work, the questions for the owner, those handed
+  over, the sprints followed and the events given of them; then it gives the first reason of each part
+  that something was away or failed. No title, goal or reason of the board is in it. Implemented.
+- No part holds another up: each goes on when another one stops. The owner's questions and then the
+  sprints have the first 30 s of a run, the board included, and what they do not manage waits for the
+  next run. The last wait for the engine ends after 45 s. Implemented.
 - A run that finds ummanu, the engine or the owner inbox down or silent, the engine stopping or ummanu's
   board `backend_unavailable` says so in its line and exits 0: the next run picks the questions up. So
   does a run without `ummanu.url`. What somebody has to repair (a refused token, another server, a state
@@ -151,10 +151,29 @@ A question that waits for the owner is the event `sprint_question`. Implemented 
   keeps the question's reference and `waiting_since`, and a kept question costs no call and no process. It
   is forgotten when the question leaves the board or waits anew. An event that was not taken is tried
   again by the next run, and the inbox drops an id it has.
-- A card whose `handover` is null no longer waits and is left out. One whose handover has no `event_id`
-  gives no event, since no answer could be passed back: the run's line names its reference.
+- A card whose `handover` is null or that has an `owner_answer` no longer waits and is left out. One
+  whose handover has no `event_id` gives no event, since no answer could be passed back: the run's line
+  names its reference.
 
-The event of a sprint's end or stall, `sprint_state`: Not implemented.
+The end and the stall of a sprint are the event `sprint_state`, given to the same program in the same
+way. Implemented (module `ummanu_sprints`):
+
+- A run follows every sprint `list_sprints` shows open and reads each followed one with `read_sprint`,
+  whose `status` alone says that it ended: the listing holds 200 at most. A sprint that was never seen
+  open gives no event, and one the board does not know any more is forgotten.
+- A followed sprint that ended gives one event, `closed` or `stopped`, and is forgotten once the inbox
+  took it.
+- An open sprint gives one event `stalled` when its cards and their states, its resume, its comments,
+  its Definition of Done and its current cards stayed the same for 6 hours. A change starts the time anew.
+  While a question of the sprint waits for the owner, the stall is not told, and its time goes on.
+- `ummanu_sprints.json` beside `engine.journal` keeps for each followed sprint a digest of these, never
+  their text, the time a run first saw them or the stop, and whether the inbox took their event. That
+  time is the event's `since`. It is written before the event is given, so an event given again has the
+  same id.
+- `met` and `total` are ummanu's count of the items, both 0 for a Definition of Done in free text. Of the
+  board's text only `goal` is in the event. `reason` is a fixed text: for a stall the hours without a
+  change and the number of the sprint's questions that wait for the assistant, for a stop with
+  `budget.hard_reached` that the limit of restarts is used up. Otherwise it is absent.
 
 ## Consequences
 

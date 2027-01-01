@@ -1,8 +1,8 @@
 //! One look at ummanu's board (ADR-0204 sections 2 and 3), an owner-designed addition, not a port:
 //! `paseka-ummanu run` reads `open_questions`, gives those that wait for the owner to the owner
-//! inbox ([`crate::ummanu_owner`]) and has the engine work on those that wait for the client, one
-//! turn without a channel in the session of each sprint ([`session_key`]). [`register`] makes the
-//! hive series that starts it.
+//! inbox ([`crate::ummanu_owner`]), follows the sprints ([`crate::ummanu_sprints`]) and has the
+//! engine work on the questions that wait for the client, one turn without a channel in the session
+//! of each sprint ([`session_key`]). [`register`] makes the hive series that starts it.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -19,13 +19,18 @@ use crate::journal::{read_state, replace_file, unix_now};
 use crate::mcp::{Connection, Refusal};
 use crate::tools::{Interrupt, UMMANU};
 use crate::ummanu::{self, session_key, shown, tool_error};
-use crate::ummanu_owner;
+use crate::ummanu_inbox::Inbox;
 use crate::wire::c6::{SessionStatus, SubmitTurnResponse};
+use crate::{ummanu_owner, ummanu_sprints};
 
 /// The state file in the directory of `engine.journal`: the turns started for the questions that
 /// still wait.
 pub const FILE: &str = "ummanu_run.json";
-/// The version of the shape of the state files [`load`] reads.
+const STATE: StateFile = StateFile {
+    name: FILE,
+    entries: "questions",
+};
+/// The version of the shape of every [`StateFile`].
 const VERSION: u64 = 1;
 /// The file in the directory of `engine.journal` that keeps the run's series; a run never writes it.
 pub const SERIES_FILE: &str = "ummanu_series.json";
@@ -35,7 +40,8 @@ const SERIES_VERSION: u64 = 1;
 const SERIES: Series = Series {
     actor: "paseka-ummanu",
     title: "The run over ummanu's questions",
-    goal: "Run paseka-ummanu once: it has the assistant work on the questions of ummanu's board.",
+    goal: "Run paseka-ummanu once: it has the assistant work on the questions of ummanu's board \
+           and brings the owner's questions and the end of sprints to the owner inbox.",
     source: "paseka:ummanu",
     script_timeout: 120,
 };
@@ -48,7 +54,7 @@ const AGAIN: i64 = 1_140;
 const MAX_STARTS: u64 = 3;
 /// Longest the read of the board takes, the closing of its session included.
 const BOARD_DEADLINE: Duration = Duration::from_secs(15);
-/// Time from the start of a run to the end of its work on the owner's questions.
+/// Time from the start of a run to the end of its work on the owner's questions and the sprints.
 const OWNER_DEADLINE: Duration = Duration::from_secs(30);
 /// Longest each of the connect, the write and the answer of one call to the engine takes.
 const ENGINE_DEADLINE: Duration = Duration::from_secs(10);
@@ -146,7 +152,7 @@ impl Stop {
     }
 }
 
-/// One of the two parts of a run.
+/// One of the three parts of a run.
 #[derive(Default)]
 pub(crate) struct Part {
     /// What it did.
@@ -167,8 +173,9 @@ impl Part {
     }
 }
 
-/// Gives the owner inbox each new question for the owner and starts a turn in each session whose
-/// questions are due and that runs none; the line that says what was done and what was away.
+/// Gives the owner inbox each new question for the owner and each new end or stall of a sprint, and
+/// starts a turn in each session whose questions are due and that runs none; the line that says
+/// what was done and what was away.
 /// `config` is the config file `paseka-inbox` is given, none for the one it finds itself.
 ///
 /// # Errors
@@ -180,9 +187,14 @@ pub fn run(settings: &Settings, config: Option<&Path>) -> Result<String, String>
         Err(Stop::Away(reason)) => return Ok(format!("{reason}. {LATER}")),
         Err(Stop::Failed(reason)) => return Err(reason),
     };
-    let owner = ummanu_owner::hand_over(settings, config, &questions, begun + OWNER_DEADLINE);
+    let inbox = Inbox {
+        config,
+        end: begun + OWNER_DEADLINE,
+    };
+    let owner = ummanu_owner::hand_over(settings, &inbox, &questions);
+    let sprints = ummanu_sprints::follow(settings, &inbox, &questions);
     let client = start_turns(settings, &questions, begun + RUN_DEADLINE);
-    outcome(&[client, owner])
+    outcome(&[client, owner, sprints])
 }
 
 /// The line of a run of `parts`, an error when one of them failed.
@@ -242,9 +254,9 @@ fn start_due(
     };
     let store = |starts: &[Start]| {
         let entries = starts.iter().map(Start::value).collect();
-        store(&settings.journal, FILE, entries)
+        STATE.store(&settings.journal, entries)
     };
-    let mut starts = load(&settings.journal, FILE, Start::read)?;
+    let mut starts = STATE.load(&settings.journal, Start::read)?;
     let kept = starts.len();
     starts.retain(|start| questions.iter().any(|q| q.reference == start.reference));
     let mut unsaved = starts.len() != kept;
@@ -365,10 +377,36 @@ impl<'a> Board<'a> {
         arguments: &Value,
         read: impl FnOnce(&Value) -> Option<T>,
     ) -> Result<T, Stop> {
-        self.connection
-            .call(tool, arguments)
-            .and_then(|answer| read(&answer).ok_or(Refusal::Protocol))
-            .map_err(|refusal| refused(self.settings, &refusal, &self.token, self.within))
+        self.answer(tool, arguments, read)
+            .map_err(|refusal| self.refused(&refusal))
+    }
+
+    /// [`Board::call`] of a `tool` that reads one item; none when the board does not know it.
+    pub(crate) fn find<T>(
+        &self,
+        tool: &str,
+        arguments: &Value,
+        read: impl FnOnce(&Value) -> Option<T>,
+    ) -> Result<Option<T>, Stop> {
+        match self.answer(tool, arguments, read) {
+            Ok(found) => Ok(Some(found)),
+            Err(Refusal::Tool(error)) if error["code"] == "not_found" => Ok(None),
+            Err(refusal) => Err(self.refused(&refusal)),
+        }
+    }
+
+    fn answer<T>(
+        &self,
+        tool: &str,
+        arguments: &Value,
+        read: impl FnOnce(&Value) -> Option<T>,
+    ) -> Result<T, Refusal> {
+        let answer = self.connection.call(tool, arguments)?;
+        read(&answer).ok_or(Refusal::Protocol)
+    }
+
+    fn refused(&self, refusal: &Refusal) -> Stop {
+        refused(self.settings, refusal, &self.token, self.within)
     }
 
     /// `text` of another program, fit to be shown.
@@ -531,28 +569,41 @@ fn record(starts: &mut Vec<Start>, question: &Question, now: i64) {
     });
 }
 
-/// The entries `read` makes of the state file `name` beside `journal`, none when it is absent.
-pub(crate) fn load<T>(
-    journal: &Path,
-    name: &str,
-    read: fn(&Value) -> Option<T>,
-) -> Result<Vec<T>, Stop> {
-    let path = journal.with_file_name(name);
-    let Some(held) = read_state(&path, VERSION).map_err(Stop::Failed)? else {
-        return Ok(Vec::new());
-    };
-    held["questions"]
-        .as_array()
-        .and_then(|entries| entries.iter().map(read).collect())
-        .ok_or_else(|| Stop::Failed(format!("{}: questions are malformed", path.display())))
+/// A state file of a run in the directory of `engine.journal`.
+pub(crate) struct StateFile {
+    pub(crate) name: &'static str,
+    /// The member that lists its entries.
+    pub(crate) entries: &'static str,
 }
 
-/// Writes `entries` into the state file `name` beside `journal`, whole.
-pub(crate) fn store(journal: &Path, name: &str, entries: Vec<Value>) -> Result<(), Stop> {
-    let state = json!({"version": VERSION, "questions": Value::Array(entries)});
-    let dir = journal.parent().unwrap_or(Path::new(""));
-    replace_file(dir, name, format!("{state}\n").as_bytes())
-        .map_err(|e| Stop::Failed(format!("{}: {e}", dir.join(name).display())))
+impl StateFile {
+    /// The entries `read` makes of the file beside `journal`, none when it is absent.
+    pub(crate) fn load<T>(
+        &self,
+        journal: &Path,
+        read: fn(&Value) -> Option<T>,
+    ) -> Result<Vec<T>, Stop> {
+        let path = journal.with_file_name(self.name);
+        let Some(held) = read_state(&path, VERSION).map_err(Stop::Failed)? else {
+            return Ok(Vec::new());
+        };
+        held[self.entries]
+            .as_array()
+            .and_then(|entries| entries.iter().map(read).collect())
+            .ok_or_else(|| {
+                let (path, entries) = (path.display(), self.entries);
+                Stop::Failed(format!("{path}: {entries} are malformed"))
+            })
+    }
+
+    /// Writes `entries` into the file beside `journal`, whole.
+    pub(crate) fn store(&self, journal: &Path, entries: Vec<Value>) -> Result<(), Stop> {
+        let mut state = json!({"version": VERSION});
+        state[self.entries] = Value::Array(entries);
+        let dir = journal.parent().unwrap_or(Path::new(""));
+        replace_file(dir, self.name, format!("{state}\n").as_bytes())
+            .map_err(|e| Stop::Failed(format!("{}: {e}", dir.join(self.name).display())))
+    }
 }
 
 /// [`SERIES_FILE`] in this directory.
