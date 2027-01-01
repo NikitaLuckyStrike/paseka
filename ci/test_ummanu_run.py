@@ -6,6 +6,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -110,6 +111,42 @@ class Publish(InADirectory):
         self.assertEqual(self.published(), ["mcp.jsonl"])
         self.assertIn("server.log holds the token of a client", str(raised.exception))
         self.assertNotIn("s3cret", str(raised.exception))
+
+
+class Processes(InADirectory):
+    """The waits of a stand whose interpreter is a shell script."""
+
+    def setUp(self):
+        super().setUp()
+        self.on = ummanu_run.Stand(self.root, self.root / "work")
+
+    def interpreter(self, script):
+        self.on.python.parent.mkdir(parents=True)
+        self.on.python.write_text(f"#!/bin/sh\n{script}\n", encoding="utf-8")
+        self.on.python.chmod(0o755)
+
+    def ended(self):
+        for process in self.on.processes:
+            process.kill()
+            process.communicate()
+
+    def test_an_mcp_server_that_ends_is_not_waited_for(self):
+        self.interpreter("echo 'no board store' >&2; exit 3")
+        self.addCleanup(self.ended)
+        began = time.monotonic()
+        with self.assertRaisesRegex(Failure, "(?s)ended with 3.*no board store"):
+            self.on.serve()
+        self.assertLess(time.monotonic() - began, 30)
+
+    def test_an_observer_that_never_says_ready_fails_with_the_deadline(self):
+        self.interpreter("echo 'still importing' >&2; exec sleep 60")
+        self.addCleanup(self.ended)
+        state = self.on.data / "dispatcher/production-state.json"
+        state.parent.mkdir()
+        state.write_text(json.dumps({"observers": {"sprint:1": {"state": "running"}}}), encoding="utf-8")
+        with mock.patch.object(ummanu_run, "OBSERVER_READY_S", 1.0), \
+                self.assertRaisesRegex(Failure, "(?s)no line `ready` .* within 1 s.*still importing"):
+            self.on.bring_up_observer("sprint:1")
 
 
 class Teardown(InADirectory):

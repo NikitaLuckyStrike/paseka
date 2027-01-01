@@ -1,19 +1,22 @@
-"""One sprint through a real ummanu, from opening to close, over the MCP server Paseka uses.
+"""Two sprints through a real ummanu, from opening to close, over the MCP server Paseka uses.
 
 ``python3 ci/ummanu_run.py CHECKOUT PASEKA_UMMANU WORKDIR ARTIFACT`` needs Docker and the network
 for ummanu's packages and the image ``postgres:16``. CHECKOUT is ummanu at ``ci/ummanu.pin``, which
-the run only reads, PASEKA_UMMANU this checkout's binary, WORKDIR an empty directory and ARTIFACT
-the directory for the records. ``python3 ci/ummanu_run.py --pin`` prints the pin once its form is
-right.
+the run only reads, PASEKA_UMMANU this checkout's binary with ``paseka-engine``, ``paseka-inbox`` and
+``paseka-tg`` beside it, WORKDIR an empty directory and ARTIFACT the directory for the records.
+``python3 ci/ummanu_run.py --pin`` prints the pin once its form is right.
 
 ``stand`` starts ummanu on loopback: a PostgreSQL container, an instance whose product owner is an
 external client, one product with one project and one issue, a client's token and the MCP server.
-``sprint_scenario`` is one scenario on it; another one takes the same ``Stand``. No model runs: the
-dispatcher works with ``--host-mode noop`` and the script writes as the sprint's observer.
+``sprint_scenario`` takes the first sprint with calls of the script, ``chat_scenario`` of
+``ci/ummanu_chat.py`` the second one from the owner's chat through Paseka's daemons. No model runs:
+the dispatcher works with ``--host-mode noop``, the script writes as the sprint's observer and
+``ci/ummanu_script.py`` stands for the assistant's model.
 
 One line per check; exit 1 when one failed. The records are the MCP answers in order
-(``mcp.jsonl``), the output of each tick, the sprint with its cards and events (``board.json``) and
-the server's log. They reach ARTIFACT only after a check that no token or password is in them.
+(``mcp.jsonl``), the output of each tick, the sprint with its cards and events (``board.json``),
+the server's log and, under ``chat``, what ``ci/ummanu_chat.py`` names. They reach ARTIFACT only after
+a check that no token or password is in them.
 """
 
 from __future__ import annotations
@@ -23,6 +26,7 @@ import json
 import os
 import re
 import secrets
+import select
 import shutil
 import signal
 import socket
@@ -35,9 +39,12 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import upgrade_run as up
+from answer_latency import Exited
 from inbox_load import Failure
 from paseka_evals_pin_check import SHA, one_line
 from stash_seal import write_stash
+from ummanu_chat import chat_scenario
+from ummanu_script import Scripted
 
 ROOT = up.ROOT
 PIN = ROOT / "ci/ummanu.pin"
@@ -46,6 +53,8 @@ IMAGE = "postgres:16"
 # The roles of ummanu's board store, each with its own password.
 DB_ROLES = ("owner", "app", "read")
 TAIL_LINES = 30
+# The observer's helper imports ummanu and reads one file before it is ready.
+OBSERVER_READY_S = 60.0
 NAME = "stand"
 
 INSTANCE_YAML = """version: 1
@@ -195,6 +204,8 @@ class Stand:
         self.hidden = {f"the database password of {r}": p for r, p in self.passwords.items()}
         self.processes: list[subprocess.Popen] = []
         self.url = ""
+        # The client whose token is `token`.
+        self.actor = "paseka"
         self.token = ""
         self.generation = ""
         self.ticks = 0
@@ -281,18 +292,23 @@ class Stand:
         """``call`` of a tool that writes, under a new request id."""
         return self.call(tool, **arguments, request_id=str(uuid.uuid4()))
 
-    def tick(self, label: str) -> dict:
-        """The result of one dispatcher tick, its output kept in the records under ``label``."""
-        self.ticks += 1
-        done = self.execute(f"the tick {label}", self.python, "-P", "-m", "ummanu", "dispatcher",
-                            "production-tick", "--host-mode", "noop", timeout=300)
-        (self.records / f"tick-{self.ticks}-{label}.txt").write_text(
+    def recorded(self, title: str, record: str, *argv: str | Path) -> str:
+        """The stdout of ``argv``, all its output kept in the records as ``record``; a Failure with its
+        last lines when it did not exit 0."""
+        done = self.execute(title, *argv, timeout=300)
+        (self.records / record).write_text(
             f"exit {done.returncode}\n--- stdout\n{done.stdout}\n--- stderr\n{done.stderr}",
             encoding="utf-8")
         if done.returncode != 0:
-            raise Failure(f"the tick {label}: exit {done.returncode}: "
-                          f"{self.tail(done.stdout, done.stderr)}")
-        result = json.loads(done.stdout)
+            raise Failure(f"{title}: exit {done.returncode}: {self.tail(done.stdout, done.stderr)}")
+        return done.stdout
+
+    def tick(self, label: str) -> dict:
+        """The result of one dispatcher tick, its output kept in the records under ``label``."""
+        self.ticks += 1
+        result = json.loads(self.recorded(
+            f"the tick {label}", f"tick-{self.ticks}-{label}.txt", self.python, "-P", "-m", "ummanu",
+            "dispatcher", "production-tick", "--host-mode", "noop"))
         up.info(f"tick {self.ticks} ({label}): {result['status']}")
         return result
 
@@ -317,7 +333,7 @@ class Stand:
         self.install()
         port = self.start_database()
         self.make_instance(port)
-        self.token = self.issue_token("paseka")[1]
+        self.token = self.issue_token(self.actor)[1]
         self.serve()
 
     def install(self) -> None:
@@ -377,12 +393,12 @@ class Stand:
 
         def probe() -> str:
             if server.poll() is not None:
-                raise Failure(f"it ended with {server.returncode}")
+                raise Exited(f"the MCP server ended with {server.returncode}")
             return f"{len(self.ask('list_products', {})['products'])} product"
 
         try:
             up.info(f"the MCP server answers: {up.poll('the MCP server answers', 60, probe)}")
-        except Failure as e:
+        except (Failure, Exited) as e:
             raise Failure(f"{e}: {self.tail(log.read_text(encoding='utf-8', errors='replace'))}") from e
 
     def bring_up_observer(self, sprint: str) -> str:
@@ -395,17 +411,49 @@ class Stand:
         observer = self.spawn(log, self.python, "-P", INSIDE, "observer",
                               self.data / "dispatcher/production-state.json", sprint,
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        readable, _, _ = select.select([observer.stdout], [], [], OBSERVER_READY_S)
+        if not readable:
+            raise Failure(f"no line `ready` of the observer's process within {OBSERVER_READY_S:.0f} s: "
+                          f"{self.tail(log.read_text(encoding='utf-8'))}")
         if observer.stdout.readline() != b"ready\n":
             raise Failure(f"the observer's process: {self.tail(log.read_text(encoding='utf-8'))}")
         self.generation = record["generation"]
         return f"launch {record['launches']} of {record['head']}"
 
-    def keep_board(self, sprint: str) -> str:
-        """Writes ``sprint``, its cards and their events to the records."""
-        text = self.run("the sprint's cards and events", self.python, "-P", INSIDE, "board",
-                        self.instance, sprint)
-        (self.records / "board.json").write_text(text, encoding="utf-8")
-        board = json.loads(text)
+    def cut_decision(self, sprint: str, item: str, title: str, body: str) -> str:
+        """The decision card the observer of ``sprint`` cuts for ``item``."""
+        return self.observe(
+            sprint, "task", "create", "--project", NAME, "--type", "decision", "--sprint", sprint,
+            "--dod-item", item, "--title", title, "--description", body)["task"]["ref"]
+
+    def close_sprint(self, sprint: str, items: list[str], issues: list[str], evidence: str,
+                     closeout: str) -> str:
+        """Meets ``items`` with ``evidence`` and closes ``sprint`` with its ``issues`` resolved, as its
+        observer; the event of the close."""
+        for item in items:
+            self.observe(sprint, "sprint", "dod", "meet", "--ref", sprint, "--item", item,
+                         "--evidence", evidence)
+        decisions, text = self.work / "decisions.yaml", self.work / "closeout.md"
+        # JSON is YAML.
+        decisions.write_text(json.dumps({"issues": [
+            {"ref": issue, "verdict": "resolved", "reason": "The sprint passed."}
+            for issue in issues]}), encoding="utf-8")
+        text.write_text(closeout, encoding="utf-8")
+        closed = self.observe(sprint, "sprint", "close", "--ref", sprint, "--reason",
+                              "The goal is reached", "--decisions-file", decisions,
+                              "--closeout-file", text)
+        return closed["event_id"]
+
+    def board(self, sprint: str) -> dict:
+        """``sprint``, its cards and their events."""
+        return json.loads(self.run("the sprint's cards and events", self.python, "-P", INSIDE, "board",
+                                   self.instance, sprint))
+
+    def keep_board(self, sprint: str, record: str = "board.json") -> str:
+        """Writes the ``board`` of ``sprint`` to the records as ``record``."""
+        board = self.board(sprint)
+        (self.records / record).write_text(json.dumps(board, ensure_ascii=False, indent=1),
+                                           encoding="utf-8")
         if not board["cards"] or not board["events"]:
             raise Failure(f"{len(board['cards'])} cards, {len(board['events'])} events")
         return f"{len(board['cards'])} cards, {len(board['events'])} events"
@@ -545,10 +593,8 @@ def ask_question(on: Stand, checks: up.Checks, sprint: str, item: str, whose: st
     cut: dict[str, str] = {}
 
     def asked() -> str:
-        cut["card"] = on.observe(
-            sprint, "task", "create", "--project", NAME, "--type", "decision", "--sprint", sprint,
-            "--dod-item", item, "--title", f"Which colour does the {whose} want?",
-            "--description", "Red or blue. Nothing else depends on it.")["task"]["ref"]
+        cut["card"] = on.cut_decision(sprint, item, f"Which colour does the {whose} want?",
+                                      "Red or blue. Nothing else depends on it.")
         on.tick(f"claims-the-{whose}-question")
         if cut["card"] not in on.state()["records"]:
             raise Failure(f"the dispatcher keeps no record of {cut['card']}")
@@ -630,17 +676,8 @@ def close_checks(on: Stand, checks: up.Checks, sprint: str, issue: str) -> None:
     """The observer's close of ``sprint`` and what ``read_sprint`` shows of it."""
 
     def closes() -> str:
-        for item in ("d1", "d2"):
-            on.observe(sprint, "sprint", "dod", "meet", "--ref", sprint, "--item", item,
-                       "--evidence", "Its question is settled.")
-        decisions, closeout = on.work / "decisions.yaml", on.work / "closeout.md"
-        # JSON is YAML.
-        decisions.write_text(json.dumps({"issues": [
-            {"ref": issue, "verdict": "resolved", "reason": "The sprint passed."}]}), encoding="utf-8")
-        closeout.write_text("Both questions are settled. Nothing is left unfinished.\n", encoding="utf-8")
-        closed = on.observe(sprint, "sprint", "close", "--ref", sprint, "--reason", "The goal is reached",
-                            "--decisions-file", decisions, "--closeout-file", closeout)
-        return closed["event_id"]
+        return on.close_sprint(sprint, ["d1", "d2"], [issue], "Its question is settled.",
+                               "Both questions are settled. Nothing is left unfinished.\n")
 
     def shown() -> str:
         read = on.call("read_sprint", ref=sprint)
@@ -677,6 +714,7 @@ def main(argv: list[str]) -> int:
     with stand(checkout, work, artifact, checks) as on:
         if on is not None:
             sprint_scenario(on, checks, binary)
+            chat_scenario(on, checks, binary.parent, Scripted(on.work / "qb.sock"))
     print(f"{len(checks.passed)} checks passed, {len(checks.failed)} failed", flush=True)
     return 1 if checks.failed else 0
 

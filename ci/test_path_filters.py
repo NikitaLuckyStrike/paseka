@@ -62,9 +62,12 @@ class PathFilters(unittest.TestCase):
     def test_a_change_of_the_integration_or_of_its_stand_starts_the_ummanu_workflow(self):
         needed = files(["crates/engine/src/ummanu*.rs", "crates/engine/src/tools/ummanu.rs",
                         "crates/engine/src/bin/paseka-ummanu.rs", "ci/ummanu.pin",
+                        "crates/core/src/plugins/core_skills/ummanu-sprints/SKILL.md",
+                        "crates/core/src/prompt.rs",
                         "ci/ummanu_inside.py", ".github/workflows/ummanu.yml"])
         self.assertLessEqual({"ci/ummanu.pin", "crates/engine/src/ummanu_run.rs",
-                              "crates/engine/src/ummanu_owner.rs"}, needed)
+                              "crates/engine/src/ummanu_owner.rs", "crates/core/src/prompt.rs",
+                              "crates/core/src/plugins/core_skills/ummanu-sprints/SKILL.md"}, needed)
         filters = path_filters("ummanu.yml")
         self.assertEqual(len(filters), 2, "pull requests and pushes")
         for patterns in filters:
