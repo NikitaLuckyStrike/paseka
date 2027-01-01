@@ -61,8 +61,8 @@ fn fields(payload: &Value) -> BTreeSet<&str> {
 
 #[test]
 fn a_question_for_the_owner_gives_the_inbox_the_event_of_the_contract() {
-    let lone = handed(question("lone-1", "operation", None), "handed-2");
-    let world = world(vec![owners(), lone], Vec::new());
+    let sprintless = handed(question("lone-1", "operation", None), "handed-2");
+    let world = world(vec![owners(), sprintless], Vec::new());
 
     let line = world.passed();
 
