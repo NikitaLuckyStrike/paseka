@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use crate::compress::Superseded;
 use crate::config::{self, Config};
 use crate::mcp::Server;
+use crate::own_words::OwnWords;
 use crate::policy::Origin;
 use crate::prompt::core::{Core, Offered};
 use crate::prompt::store::{self, Seed};
@@ -230,6 +231,8 @@ pub struct TurnRun<'a> {
     pub message_id: Option<u64>,
     /// Where `react_to_message` records the turn's reactions; `None` offers no such tool.
     pub reactions: Option<&'a Reactions>,
+    /// The owner's messages the tool `ummanu` may quote, the one of the turn among them.
+    pub own_words: &'a OwnWords,
 }
 
 /// Registers `session_search` over the journal file `db` for the turn of `run`, reaching the live
@@ -300,7 +303,8 @@ pub fn journal_tools(
         connectors::register(tools, &settings, &broker)?;
     }
     if let Some(settings) = stores.ummanu {
-        tools.register(Box::new(Ummanu::new(settings, turn, run.key, origin)))?;
+        let quotable = run.own_words.quotable(run.key);
+        tools.register(Box::new(Ummanu::new(settings, turn, origin, quotable)))?;
     }
     Ok(())
 }

@@ -370,6 +370,17 @@ pub(crate) fn owner_turn(engine: &Engine, prompt: &str, channel: &str) -> TurnRe
     ended(&engine.socket, OWNER, &submitted.turn.unwrap())
 }
 
+/// The `submit_turn` body of the owner's message `id` on the main channel of [`serve`], sent at the
+/// Unix second `at`: its `prompt`, of which `own_words` are the owner's own.
+pub(crate) fn owner_message((id, at): (u64, i64), prompt: &str, own_words: Option<&str>) -> Value {
+    let mut body = json!({"session": OWNER, "prompt": prompt, "channel": "telegram",
+                          "message_id": id, "received_at": at * 1_000});
+    if let Some(words) = own_words {
+        body["own_words"] = words.into();
+    }
+    body
+}
+
 /// The `n`-th model request.
 pub(crate) fn sent(fake: &FakeGateway, n: usize) -> TurnRequest {
     fake_gateway::request(&turns(fake)[n])

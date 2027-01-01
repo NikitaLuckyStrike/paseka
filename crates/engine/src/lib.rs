@@ -30,6 +30,7 @@ pub mod journal;
 mod line;
 pub mod mcp;
 pub mod night;
+pub mod own_words;
 pub mod owner_turn;
 mod plugin_host;
 pub mod policy;

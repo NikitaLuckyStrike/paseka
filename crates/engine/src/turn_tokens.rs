@@ -19,6 +19,7 @@ use crate::compress::{
     tools_tokens_rough,
 };
 use crate::config::{self, Config};
+use crate::own_words::OwnWords;
 use crate::owner_turn::{self, TurnRun};
 use crate::policy::{Chain, Origin};
 use crate::prompt::core::Core;
@@ -265,6 +266,7 @@ impl Setup {
             origin: Origin::TopLevelOwner,
             message_id: None,
             reactions: None,
+            own_words: &OwnWords::default(),
         };
         owner_turn::journal_tools(
             &mut tools,

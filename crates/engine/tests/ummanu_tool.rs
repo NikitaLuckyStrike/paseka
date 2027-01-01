@@ -1,7 +1,8 @@
 //! The assistant's tool `ummanu` (ADR-0204): on whole turns of `paseka-engine serve`, that it is
 //! offered only with an address and connects only when it is called; over a fake ummanu server,
 //! which turn may use which action, the `request_id` of a write, the bounds of a call and what the
-//! model reads of an answer, an error and a refused connection.
+//! model reads of an answer, an error and a refused connection. What passes as the owner's answer
+//! is in `tests/ummanu_answer.rs`.
 
 #![allow(missing_docs, clippy::unwrap_used)]
 
@@ -20,12 +21,14 @@ use fake_gateway::{
 };
 use fake_mcp::{FakeMcp, Reply, Spec};
 use fake_ummanu::{
-    Board, FakeUmmanu, TOKEN, assert_says, config, product, question, save_token, sprint, tables,
+    Board, FakeUmmanu, TOKEN, assert_says, config, handed, product, question, save_token, sprint,
+    tables,
 };
 use paseka_contracts::generated::c6::TurnOutcome;
 use paseka_engine::config::Config;
 use paseka_engine::journal::Turn;
 use paseka_engine::mcp::{Connection, Endpoint};
+use paseka_engine::own_words::{Message, OwnWords};
 use paseka_engine::policy::Origin;
 use paseka_engine::tools::{Interrupt, Output, Registry, Ummanu};
 use paseka_engine::ummanu::{Settings, session_key};
@@ -37,7 +40,8 @@ const TURN: Turn = Turn {
     number: 1,
 };
 
-/// A product, an open sprint, and in it a decision and an operation that wait for the client.
+/// A product, an open sprint, and in it a decision and an operation that wait for the client and
+/// a decision that waits for the owner.
 fn board() -> Board {
     Board {
         products: vec![product("shop", 2)],
@@ -45,20 +49,30 @@ fn board() -> Board {
         questions: vec![
             question("shop-1", "decision", Some("sprint:4")),
             question("shop-2", "operation", Some("sprint:4")),
+            handed(question("shop-3", "decision", Some("sprint:4")), "handed-3"),
         ],
         ..Board::default()
     }
 }
 
 /// The registry of `turn` of `origin` in the session `key` with only the tool, over the server at
-/// `url` with the stash of `dir`.
+/// `url` with the stash of `dir`; the owner wrote "Yes." in the session after `shop-3` was handed
+/// over.
 fn registry(dir: &Scratch, url: &str, turn: Turn, (key, origin): (&str, Origin)) -> Registry {
     let env = |_: &str| None;
     let config = Config::read(Some(&config(dir, url)), &env).unwrap();
     let settings = Settings::read(&config, &env).unwrap().unwrap();
+    let own_words = OwnWords::default();
+    own_words.keep(Message {
+        session: key.to_owned(),
+        id: 11,
+        at: 1_900_000_000,
+        words: "Yes.".to_owned(),
+    });
+    let quotable = own_words.quotable(key);
     let mut registry = Registry::new();
     registry
-        .register(Box::new(Ummanu::new(settings, turn, key, origin)))
+        .register(Box::new(Ummanu::new(settings, turn, origin, quotable)))
         .unwrap();
     registry
 }
@@ -200,7 +214,10 @@ const fn case(
     }
 }
 
-const CASES: [Case; 11] = [
+/// The owner's answer to the card that waits for them.
+const ANSWER: &str = r#"{"ref": "shop-3", "handover_event": "handed-3", "quotation": "Yes."}"#;
+
+const CASES: [Case; 12] = [
     case("open_questions", "{}", (true, true)),
     case("read_card", r#"{"ref": "shop-1"}"#, (true, true)),
     case("read_sprint", r#"{"ref": "sprint:4"}"#, (true, true)),
@@ -238,6 +255,7 @@ const CASES: [Case; 11] = [
             "product": "product:shop", "issues": ["issue:1"], "projects": ["shop"]}"#,
         (false, false),
     ),
+    case("record_owner_answer", ANSWER, (false, false)),
 ];
 
 #[test]
@@ -352,10 +370,24 @@ fn a_tool_error_carries_the_code_and_message_and_only_a_passing_one_asks_for_a_r
     }
 }
 
-/// The error of `action` with `arguments` on a server that never answers it, interrupted once the
-/// server has the call when `stop` is set, and how long the call took.
+/// [`unanswered_at`] the action itself.
 fn unanswered(action: &str, arguments: &Value, stop: bool) -> (String, Duration) {
-    let silent = FakeMcp::start(Spec::new(Vec::new()).reply(action, Reply::Hang));
+    unanswered_at(action, (action, arguments), stop)
+}
+
+/// The error of `action` with `arguments` on a server that never answers the tool `silent_tool`
+/// and gives `read_card` the card that waits for the owner, interrupted once the server has the
+/// call of `silent_tool` when `stop` is set, and how long the call took.
+fn unanswered_at(
+    silent_tool: &str,
+    (action, arguments): (&str, &Value),
+    stop: bool,
+) -> (String, Duration) {
+    let card = json!({"structuredContent": board().questions[2]});
+    let spec = Spec::new(Vec::new())
+        .reply(silent_tool, Reply::Hang)
+        .reply("read_card", Reply::Json(card));
+    let silent = FakeMcp::start(spec);
     let dir = Scratch::new();
     let registry = owners(&dir, &silent.url());
     let interrupt = Interrupt::new();
@@ -364,7 +396,7 @@ fn unanswered(action: &str, arguments: &Value, stop: bool) -> (String, Duration)
     let output = thread::scope(|scope| {
         let call = scope.spawn(|| run_under(&registry, "ummanu", input, &interrupt));
         if stop {
-            assert!(silent.wait_for_call(action, 1));
+            assert!(silent.wait_for_call(silent_tool, 1));
             interrupt.interrupt();
         }
         call.join().unwrap()
@@ -385,6 +417,15 @@ fn an_interrupt_ends_a_call_at_once_and_leaves_only_a_write_unknown() {
             "Repeat the same call in this turn",
             "read_card or read_sprint",
         ],
+    );
+
+    let answer = serde_json::from_str(ANSWER).unwrap();
+    let (relayed, _) = unanswered("record_owner_answer", &answer, true);
+    assert_says(&relayed, &["The outcome is unknown", "look with read_card"]);
+    let (looking, _) = unanswered_at("read_card", ("record_owner_answer", &answer), true);
+    assert_says(
+        &looking,
+        &["stopped before ummanu answered", "Nothing was changed"],
     );
 
     let (read, _) = unanswered("open_questions", &json!({}), true);
