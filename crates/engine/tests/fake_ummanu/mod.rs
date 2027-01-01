@@ -1,8 +1,7 @@
 //! A synthetic ummanu server for product owners on `tests/fake_mcp/`: it takes one bearer token,
 //! keeps no session and answers its tools as event streams, with the shapes and the refusals of
 //! ummanu's `docs/operations/external-po.md`, from the [`Board`] a test sets and its writes
-//! change; `record_owner_answer` it does not have. A test crate uses it with
-//! `mod fake_gateway; mod fake_mcp; mod fake_ummanu;`.
+//! change. A test crate uses it with `mod fake_gateway; mod fake_mcp; mod fake_ummanu;`.
 
 #![allow(dead_code, reason = "each test crate uses its own part of the fake")]
 
@@ -18,6 +17,8 @@ use crate::fake_mcp::{FakeMcp, Reply, Spec};
 
 /// The token the fake takes.
 pub(crate) const TOKEN: &str = "synthetic-po-token-5f1c9e";
+/// When [`handed`] and `hand_to_owner` hand a card to the owner.
+pub(crate) const HANDED_AT: &str = "2030-01-02T04:00:00Z";
 /// The items a listing holds when the call names no `limit`.
 const DEFAULT_LIMIT: usize = 50;
 
@@ -43,7 +44,7 @@ enum Tool {
 }
 
 /// Every tool of the fake.
-const TOOLS: [(&str, Tool); 11] = [
+const TOOLS: [(&str, Tool); 12] = [
     ("open_questions", Tool::Listing(open_questions)),
     ("read_card", Tool::Lookup(read_card)),
     ("read_sprint", Tool::Lookup(read_sprint)),
@@ -63,6 +64,13 @@ const TOOLS: [(&str, Tool); 11] = [
     (
         "hand_to_owner",
         Tool::Write(&["ref", "reason"], hand_to_owner),
+    ),
+    (
+        "record_owner_answer",
+        Tool::Write(
+            &["ref", "handover_event", "quotation", "message_ref"],
+            record_owner_answer,
+        ),
     ),
     ("comment", Tool::Write(&["ref", "text"], comment)),
     (
@@ -141,6 +149,16 @@ pub(crate) fn question(reference: &str, kind: &str, sprint: Option<&str>) -> Val
     json!({"ref": reference, "kind": kind, "title": "Which provider?", "sprint": sprint,
            "touches_production": "none", "waiting_since": "2030-01-02T03:04:05Z",
            "waits_for": "client", "owner_answer_recorded": false})
+}
+
+/// The [`question`] `card`, which waits for the owner since [`HANDED_AT`] by the handover `event`.
+pub(crate) fn handed(mut card: Value, event: &str) -> Value {
+    card["waits_for"] = "owner".into();
+    card["owner_answer_recorded"] = false.into();
+    card["owner_answer"] = Value::Null;
+    card["handover"] = json!({"since": HANDED_AT, "reason": "It is the owner's to decide.",
+                              "by": "paseka", "event_id": event});
+    card
 }
 
 /// The running fake.
@@ -241,7 +259,12 @@ fn tool_result(document: &Value, is_error: bool) -> Value {
 }
 
 fn open_questions(board: &Board, _: &Value) -> Value {
-    json!({"questions": board.questions})
+    let mut questions = board.questions.clone();
+    for card in questions.iter_mut().filter_map(Value::as_object_mut) {
+        card.remove("handover");
+        card.remove("owner_answer");
+    }
+    json!({"questions": questions})
 }
 
 fn list_sprints(board: &Board, arguments: &Value) -> Value {
@@ -333,8 +356,8 @@ fn write(
             Err(("conflict", message.to_owned()))
         };
     }
+    let event = next_event(board);
     let reference = change(board, arguments)?;
-    let event = format!("event-{}", board.written.len() + 1);
     let answer = json!({"ref": reference, "action": tool, "event_id": event});
     board.written.push(Written {
         tool: tool.to_owned(),
@@ -342,6 +365,11 @@ fn write(
         answer: answer.clone(),
     });
     Ok(answer)
+}
+
+/// The event id of the next write `board` records.
+fn next_event(board: &Board) -> String {
+    format!("event-{}", board.written.len() + 1)
 }
 
 /// Refuses `arguments` that are not exactly `wanted` and a `request_id`, or that hold an empty one.
@@ -423,6 +451,7 @@ fn complete_operation(board: &mut Board, arguments: &Value) -> Result<String, Re
 
 fn hand_to_owner(board: &mut Board, arguments: &Value) -> Result<String, Refused> {
     let at = waiting(board, arguments)?;
+    let event = next_event(board);
     let card = &mut board.questions[at];
     if card["waits_for"] == "owner" {
         return Err((
@@ -430,8 +459,26 @@ fn hand_to_owner(board: &mut Board, arguments: &Value) -> Result<String, Refused
             "the card already waits for the owner".to_owned(),
         ));
     }
-    card["waits_for"] = "owner".into();
-    card["owner_answer_recorded"] = false.into();
+    *card = handed(card.take(), &event);
+    Ok(text(arguments, "ref").to_owned())
+}
+
+fn record_owner_answer(board: &mut Board, arguments: &Value) -> Result<String, Refused> {
+    let at = waiting(board, arguments)?;
+    let card = &mut board.questions[at];
+    if card["waits_for"] != "owner" || card["handover"]["event_id"] != arguments["handover_event"] {
+        let message = "handover_event is not the current unanswered handover";
+        return Err(("conflict", message.to_owned()));
+    }
+    if text(arguments, "message_ref").lines().count() != 1 {
+        let message = "a message reference is one non-empty line";
+        return Err(("validation", message.to_owned()));
+    }
+    card["waits_for"] = "client".into();
+    card["owner_answer_recorded"] = true.into();
+    card["owner_answer"] = json!({"text": arguments["quotation"], "at": "2030-01-03T00:00:00Z",
+                                  "relayed_by": "paseka",
+                                  "message_ref": arguments["message_ref"]});
     Ok(text(arguments, "ref").to_owned())
 }
 

@@ -225,9 +225,13 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   port, registered for every turn when `ummanu.url` is set. Nothing connects before a call, and one
   call is one session with ummanu's server, 15 s at most with its closing. `ACTIONS` alone says which
   turns may use an action and which action shows a write; `Ummanu::admit` refuses before anything
-  connects. The engine sets the `request_id` of a write and refuses one from the model. A new action
+  connects. The engine sets the `request_id` of a write and refuses one from the model. The owner's
+  answer (`record_owner_answer`) is a quotation the engine checks: `serve` keeps in memory the C6
+  `own_words` of the last 8 owner turns on the main channel of each session, 64 KiB in all
+  (`src/own_words.rs`), and the tool reads the card on the same session, then takes only whole lines
+  of one message later than its current handover and fills `message_ref` itself. A new action
   is a row of `ACTIONS`, not a tool of its own: the engine is close to its budgets. Tests:
-  `tests/ummanu_tool.rs`.
+  `tests/ummanu_tool.rs`, and `tests/ummanu_answer.rs` for the owner's answer.
 - The goals' run (`src/aim_run.rs`, `src/aim_sources.rs`, `src/aim_explore.rs`,
   `src/aim_people.rs`, the binary `src/bin/paseka-aims.rs`, ADR-0189 sections 10 and 11 and its
   amendments of 2026-12-19, ADR-0193 section 12) is an owner-designed addition, not a port.

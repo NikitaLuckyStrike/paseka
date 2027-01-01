@@ -36,6 +36,7 @@ use paseka_engine::gateway::{self, Client};
 use paseka_engine::jobs::{DEFAULT_OWNER_CALL_BUDGET, Jobs, OwnerBudget};
 use paseka_engine::journal::{self, Home, Journal, Writer, unix_now};
 use paseka_engine::mcp::{self, Server};
+use paseka_engine::own_words::{self, OwnWords};
 use paseka_engine::owner_turn::{self, TurnRun};
 use paseka_engine::policy::{
     Chain, Classifier, DEFAULT_TIMEOUT, GuardrailConfig, Hardline, INSTRUCTION_FIELDS, NOTE_FIELDS,
@@ -103,6 +104,10 @@ struct Run {
     /// Where `react_to_message` records the turn's reactions; none outside `serve`, which has
     /// no channel to hand them to.
     reactions: Option<Reactions>,
+    /// The owner's own words of the turn (C6 `own_words`).
+    own_words: Option<String>,
+    /// Where they are kept for the tool `ummanu`; nothing is kept outside `serve`.
+    kept_words: OwnWords,
     /// Unix milliseconds when the channel got the owner's message (C6 `received_at`).
     received_at: Option<u64>,
     /// Speech to text of its voice note, in milliseconds (C6 `stt_ms`).
@@ -343,6 +348,8 @@ fn parse(args: Vec<OsString>) -> Option<Command> {
         sender: if event { Sender::Event } else { Sender::Owner },
         message_id: None,
         reactions: None,
+        own_words: None,
+        kept_words: OwnWords::default(),
         received_at: None,
         stt_ms: None,
         background: None,
@@ -716,6 +723,7 @@ fn serve(path: Option<&Path>) -> (u8, String) {
         jobs: jobs.clone(),
         pins,
         summaries,
+        kept_words: OwnWords::default(),
     });
     let writer = journal.0.clone();
     let server = serve::Server::new(
@@ -823,7 +831,8 @@ fn windows(config: &Config, configured: &[&str]) -> Pins {
 /// The turns of `serve` on the route their session stores, else the default route, under the
 /// settings read at start; a top-level owner turn's calls run under `budget`, offloaded into
 /// `jobs` when there are jobs; a detached turn's card is registered on the MCP server `hive`; the
-/// day summaries are written by `summaries`, or refused for the reason it holds.
+/// day summaries are written by `summaries`, or refused for the reason it holds; the owner's own
+/// words of the last turns are kept in `kept_words`.
 struct Turns {
     config: Config,
     route: String,
@@ -832,6 +841,7 @@ struct Turns {
     jobs: Option<Jobs>,
     pins: Pins,
     summaries: Result<day_summary::Summaries, String>,
+    kept_words: OwnWords,
 }
 
 impl Turns {
@@ -865,6 +875,8 @@ impl Runner for Turns {
             sender: input.sender,
             message_id: submitted.message_id,
             reactions: Some(Reactions::default()),
+            own_words: submitted.own_words.clone(),
+            kept_words: self.kept_words.clone(),
             received_at: submitted.received_at,
             stt_ms: submitted.stt_ms,
             background: input.background,
@@ -1169,6 +1181,11 @@ fn journaled(
         .map_or(&[][..], Detach::background);
     let language = config.language().map_err(|e| fail(&e))?;
     let context = with_background(context, background, language);
+    if stores.ummanu.is_some()
+        && let Some(message) = own_message(run, origin)
+    {
+        run.kept_words.keep(message);
+    }
     let superseded = Superseded::default();
     let (Route::Given(configured) | Route::Stored(configured)) = &run.route;
     owner_turn::journal_tools(
@@ -1184,6 +1201,7 @@ fn journaled(
             origin,
             message_id: run.message_id,
             reactions: run.reactions.as_ref(),
+            own_words: &run.kept_words,
         },
         seeds,
     )
@@ -1891,6 +1909,20 @@ fn journaled_prompt(run: &Run) -> String {
         Some(id) => format!("{}\n\n[message_id: {id}]", run.prompt),
         None => run.prompt.clone(),
     }
+}
+
+/// What the owner wrote for the top-level owner turn `run`; none without own words or when the
+/// channel names no message or time, as for a run again of a detached turn.
+fn own_message(run: &Run, origin: Origin) -> Option<own_words::Message> {
+    if origin != Origin::TopLevelOwner {
+        return None;
+    }
+    Some(own_words::Message {
+        session: run.session.clone(),
+        id: run.message_id?,
+        at: i64::try_from(run.received_at? / 1_000).ok()?,
+        words: run.own_words.clone()?,
+    })
 }
 
 /// The process's writer of the journal `db` (made here for `run`, ADR-0108), a read-only
