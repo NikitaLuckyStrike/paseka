@@ -53,13 +53,20 @@ shares the settings, the client and the lines that explain a refusal, and never 
   tool error, with the token and every credential shape masked, on one line and cut to 300 characters
   each. Implemented.
 - `paseka-ummanu [run] [--config PATH]` looks at the board once (module `ummanu_run`): it calls
-  `open_questions`, starts the turns of section 3 and prints one line, within 60 s in all.
+  `open_questions`, hands the owner's questions over (section 6), starts the turns of section 3 and
+  prints one line, within 60 s in all. The line counts the questions for the assistant, the turns
+  started, the sessions still at work, the questions for the owner and those handed over; then it gives
+  the first reason of each part that something was away or failed. No title or reason of a card is in it.
   Implemented.
-- A run that finds ummanu or the engine down, silent or stopping, or ummanu's board
-  `backend_unavailable`, starts nothing more, says so in its line and exits 0: the next run picks the
-  questions up. So does a run without `ummanu.url`. What somebody has to repair (a refused token,
-  another server, a state file it cannot use, any other refusal) exits 1 with one line on stderr, a
-  refused config 2. Implemented.
+- Neither part holds the other up: each goes on when the other one stops. The owner's questions have
+  the first 30 s of a run, the board included, and the last wait for the engine ends after 45 s.
+  Implemented.
+- A run that finds ummanu, the engine or the owner inbox down or silent, the engine stopping or ummanu's
+  board `backend_unavailable` says so in its line and exits 0: the next run picks the questions up. So
+  does a run without `ummanu.url`. What somebody has to repair (a refused token, another server, a state
+  file it cannot use, an event or a config `paseka-inbox` refuses, no `paseka-inbox`, any other refusal)
+  exits 1, a refused config 2. A failed run prints its line on stdout as well as on stderr, since the hive
+  makes the card's report from stdout. Implemented.
 - A hive series starts the run. `paseka-ummanu register [--config PATH] [--cron EXPR]` makes it through
   the hive's CLI as `paseka-aims register` makes its own (ADR-0189 section 11, module `hive_series`),
   every ten minutes by default, with the delivery `local`. Its script is this binary, which the hive
@@ -92,6 +99,8 @@ is never a turn of the owner's chat, and its text reaches no chat. `ummanu::sess
   list with the reference, kind, sprint, `touches_production` and `owner_answer_recorded` of each
   question. No title or other text of the board is in it: the assistant reads the card with the tool,
   which frames it as data.
+- A turn in such a session gets no recall of the garden, whose query would be that fixed text. The
+  assistant asks with `garden_search`.
 
 ### 4. How the engine reaches ummanu
 
@@ -115,14 +124,37 @@ servers to connect, and a chat turn must not depend on ummanu. Implemented:
 
 Only a top-level owner turn may open a sprint, with the action `open_sprint`. Implemented.
 
-Only a top-level owner turn may pass on the owner's answer. The quotation must be verbatim words of the
-owner's message, which the engine checks, and the engine fills the message reference itself. Not
-implemented: the tool has no `record_owner_answer` and its description says so.
+Only a top-level owner turn may pass on the owner's answer, with the action `record_owner_answer`.
+Implemented:
+
+- `serve` keeps in memory the owner's own words (C6 `own_words`) of the last 8 owner turns on the main
+  channel of each session, 64 KiB in all (module `own_words`). A turn may quote only what was kept when it
+  began, and nothing is left after a restart.
+- The quotation is one or more whole consecutive lines of one message, compared without white space at
+  the ends of a line. The message has to be later than the card's current handover, which the tool reads
+  with `read_card` on the same session and which `handover_event` has to name.
+- The engine fills `message_ref` with the session, the id and the time of the latest such message and
+  refuses one from the model. After a refused quotation the error shows the messages that may be quoted,
+  2,000 characters at most, and nothing is changed.
 
 ### 6. What reaches the chat
 
 A question for the owner and the end of a sprint reach the chat as owner inbox events derived from the
-board, each with an id that makes it arrive once. Not implemented.
+board, each with an id that makes it arrive once.
+
+A question that waits for the owner is the event `sprint_question`. Implemented (module `ummanu_owner`):
+
+- A run reads the card of each such question with `read_card` and gives the event to `paseka-inbox
+  sprint-event`, the program beside its own binary, on stdin, with the run's own `--config` if it has one.
+  The process is the seam: the engine's package links nothing of the core. It is killed after 10 s.
+- The inbox took the event when the program exits 0. `ummanu_owner.json` beside `engine.journal` then
+  keeps the question's reference and `waiting_since`, and a kept question costs no call and no process. It
+  is forgotten when the question leaves the board or waits anew. An event that was not taken is tried
+  again by the next run, and the inbox drops an id it has.
+- A card whose `handover` is null no longer waits and is left out. One whose handover has no `event_id`
+  gives no event, since no answer could be passed back: the run's line names its reference.
+
+The event of a sprint's end or stall, `sprint_state`: Not implemented.
 
 ## Consequences
 

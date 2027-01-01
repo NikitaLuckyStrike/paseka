@@ -2,14 +2,13 @@
 //! made and stopped through the hive's CLI, and kept in a state file of the program.
 
 use std::ffi::OsString;
-use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::thread::{self, JoinHandle};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use crate::child;
 use crate::config::{Config, Setting};
 
 /// The hive's CLI, split on white space; its first word is an absolute path.
@@ -26,10 +25,6 @@ pub const HIVE_CONFIG: Setting = Setting {
 const KEPT_ENV: [&str; 4] = ["PATH", "HOME", "LANG", "XDG_RUNTIME_DIR"];
 /// The longest one run of the hive's CLI may take before it is killed.
 const CLI_TIMEOUT: Duration = Duration::from_secs(60);
-/// The most bytes of the hive's CLI's stdout and of its stderr read.
-const CLI_OUTPUT: u64 = 64 * 1024;
-/// How often a running CLI is checked for its end.
-const CLI_POLL: Duration = Duration::from_millis(20);
 
 /// The flags of a program that has a series.
 #[derive(Debug, Default)]
@@ -96,8 +91,7 @@ impl HiveCli {
     }
 
     /// Runs the CLI with `args` (argv, never a shell, a cleared environment, at most
-    /// [`CLI_TIMEOUT`]) and answers its stdout; of each of stdout and stderr it reads
-    /// [`CLI_OUTPUT`].
+    /// [`CLI_TIMEOUT`]) and answers its stdout.
     fn run(&self, args: &[String]) -> Result<String, String> {
         let verb = args.first().map_or("", String::as_str);
         let (program, rest) = self
@@ -109,55 +103,23 @@ impl HiveCli {
             .args(rest)
             .args(args)
             .env_clear()
-            .env("HIVE_CONFIG", &self.config)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .env("HIVE_CONFIG", &self.config);
         for key in KEPT_ENV {
             if let Some(value) = std::env::var_os(key) {
                 command.env(key, value);
             }
         }
-        let mut child = command
-            .spawn()
-            .map_err(|e| format!("the hive's CLI {verb}: {e}"))?;
-        let out = child.stdout.take().map(drain);
-        let err = child.stderr.take().map(drain);
-        let text = |pipe: Option<JoinHandle<String>>| {
-            pipe.and_then(|read| read.join().ok()).unwrap_or_default()
-        };
-        let deadline = Instant::now() + CLI_TIMEOUT;
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break status,
-                Ok(None) if Instant::now() < deadline => thread::sleep(CLI_POLL),
-                Ok(None) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    let secs = CLI_TIMEOUT.as_secs();
-                    return Err(format!("the hive's CLI {verb} ran over {secs} s"));
-                }
-                Err(e) => return Err(format!("the hive's CLI {verb}: {e}")),
-            }
-        };
-        if status.success() {
-            return Ok(text(out));
+        let ended = child::run(&mut command, Vec::new(), Instant::now() + CLI_TIMEOUT)
+            .map_err(|e| format!("the hive's CLI {verb}: {e}"))?
+            .ok_or_else(|| {
+                let secs = CLI_TIMEOUT.as_secs();
+                format!("the hive's CLI {verb} ran over {secs} s")
+            })?;
+        if ended.status.success() {
+            return Ok(ended.stdout);
         }
-        let stderr = text(err);
-        let why = stderr.lines().next_back().unwrap_or("no stderr").trim();
-        Err(format!("the hive's CLI {verb} failed ({status}): {why}"))
+        Err(format!("the hive's CLI {verb} {}", ended.failure()))
     }
-}
-
-/// Reads `pipe` to its end on a thread of its own, so a full pipe never holds the child, and
-/// answers its first [`CLI_OUTPUT`] bytes.
-fn drain(mut pipe: impl io::Read + Send + 'static) -> JoinHandle<String> {
-    thread::spawn(move || {
-        let mut kept = Vec::new();
-        let _ = pipe.by_ref().take(CLI_OUTPUT).read_to_end(&mut kept);
-        let _ = io::copy(&mut pipe, &mut io::sink());
-        String::from_utf8_lossy(&kept).into_owned()
-    })
 }
 
 /// What a program keeps of its series.

@@ -6,144 +6,28 @@
 
 mod c6_wire;
 mod fake_gateway;
+mod fake_hive;
 mod fake_mcp;
 mod fake_ummanu;
+mod ummanu_world;
 
 use std::fs;
 use std::os::unix::net::UnixListener;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
-use c6_wire::{Engine, OWNER, sent, start, status, tool_names};
+use c6_wire::{Engine, OWNER, sent, status, tool_names};
 use fake_gateway::{
     Answer, FakeGateway, Scratch, call, json_bytes, last_result, last_user_texts, route, stop,
-    text, text_step, tool_step, turns, until, usage,
+    text, text_step, tool_step, usage,
 };
 use fake_mcp::{FakeMcp, Reply, Spec};
-use fake_ummanu::{
-    Board, Exited, FakeUmmanu, TOKEN, assert_passed, assert_refused, assert_says, question,
-    run_to_end, save_token, sprint, tables,
-};
+use fake_ummanu::{TOKEN, assert_says, handed, question, save_token};
 use paseka_contracts::generated::c4g::StopReason;
 use paseka_engine::journal::search::EVENT_PREFIX;
 use paseka_engine::ummanu::session_key;
 use paseka_engine::ummanu_run::FILE;
 use serde_json::{Value, json};
-
-const BIN: &str = env!("CARGO_BIN_EXE_paseka-ummanu");
-
-/// A fake ummanu, a scripted gateway and the config of an engine between them, not started.
-struct World {
-    ummanu: FakeUmmanu,
-    gateway: FakeGateway,
-    dir: Scratch,
-    config: PathBuf,
-}
-
-/// A world with `questions` on the board and `script` for the gateway.
-fn world(questions: Vec<Value>, script: Vec<Answer>) -> World {
-    let ummanu = FakeUmmanu::start(Board {
-        sprints: vec![sprint(4, "open")],
-        questions,
-        ..Board::default()
-    });
-    let gateway = FakeGateway::start(script);
-    let dir = Scratch::new();
-    save_token(&dir, TOKEN);
-    let config = configured(
-        &dir,
-        gateway.socket(),
-        &dir.path("c6.sock"),
-        &ummanu.server.url(),
-    );
-    World {
-        ummanu,
-        gateway,
-        dir,
-        config,
-    }
-}
-
-/// The settings of an engine at `engine` with a garden, whose ummanu is at `url`.
-fn configured(dir: &Scratch, gateway: &Path, engine: &Path, url: &str) -> PathBuf {
-    let path = c6_wire::config(&dir.0, gateway, engine);
-    let base = fs::read_to_string(&path).unwrap();
-    let more = tables(dir, url);
-    let garden = dir.path("garden.sock");
-    fs::write(
-        &path,
-        format!(
-            "{base}main_channel = \"telegram\"\n{more}[garden]\nsocket = \"{}\"\n",
-            garden.display()
-        ),
-    )
-    .unwrap();
-    path
-}
-
-/// The exit status, stdout and stderr of a run with the config at `path`.
-fn run(path: &Path) -> Exited {
-    run_to_end(
-        Command::new(BIN)
-            .args(["run", "--config", path.to_str().unwrap()])
-            .env_clear(),
-    )
-}
-
-/// The one line on stdout of a run with the config at `path`, which has to pass.
-fn passed(path: &Path) -> String {
-    let stdout = assert_passed(run(path));
-    assert_eq!(stdout.lines().count(), 1, "{stdout}");
-    stdout
-}
-
-/// The one line on stderr of a run with the config at `path`, which has to exit `code`.
-fn failed(path: &Path, code: i32) -> String {
-    assert_refused(run(path), code)
-}
-
-impl World {
-    fn engine(&self) -> Engine {
-        start(&self.dir.0, &self.config)
-    }
-
-    /// Runs once and waits for the end of the turn of each of `sprints`; how many turns the
-    /// gateway has seen then.
-    fn run_and_wait(&self, engine: &Engine, sprints: &[Option<&str>]) -> usize {
-        passed(&self.config);
-        for sprint in sprints {
-            finished(engine, &session_key(*sprint));
-        }
-        turns(&self.gateway).len()
-    }
-
-    /// The bytes of the state file; none without one.
-    fn state(&self) -> Option<Vec<u8>> {
-        fs::read(self.dir.path(FILE)).ok()
-    }
-
-    /// Moves every start of the state file `seconds` into the past.
-    fn age(&self, seconds: i64) {
-        let mut state: Value = serde_json::from_slice(&self.state().unwrap()).unwrap();
-        for entry in state["questions"].as_array_mut().unwrap() {
-            entry["last_at"] = (entry["last_at"].as_i64().unwrap() - seconds).into();
-        }
-        fs::write(self.dir.path(FILE), state.to_string()).unwrap();
-    }
-
-    /// Changes the first question of the board.
-    fn change(&self, name: &str, value: Value) {
-        self.ummanu.board.lock().unwrap().questions[0][name] = value;
-    }
-}
-
-/// Waits until the session `key` has run a turn and runs none.
-fn finished(engine: &Engine, key: &str) {
-    until("the end of the session's turn", || {
-        let status = status(&engine.socket, key, None);
-        (!status.running && status.last_turn.is_some()).then_some(())
-    });
-}
+use ummanu_world::{BIN, configured, decision, failed, finished, passed, replies, world};
 
 /// Whether the session `key` has had no turn.
 fn untouched(engine: &Engine, key: &str) -> bool {
@@ -160,16 +44,6 @@ fn input(gateway: &FakeGateway, n: usize) -> String {
 fn listed(gateway: &FakeGateway, n: usize) -> Value {
     let input = input(gateway, n);
     serde_json::from_slice(input.lines().last().unwrap().as_bytes()).unwrap()
-}
-
-/// The decision `shop-1` of the sprint `sprint:4`.
-fn decision() -> Value {
-    question("shop-1", "decision", Some("sprint:4"))
-}
-
-/// `n` answers without a tool call.
-fn replies(n: usize) -> Vec<Answer> {
-    (0..n).map(|_| text_step("Settled.")).collect()
 }
 
 #[test]
@@ -203,15 +77,14 @@ fn a_question_is_settled_in_the_session_of_its_sprint_and_the_owners_has_no_turn
 
 #[test]
 fn each_sprint_and_the_cards_without_one_have_a_session_and_the_owners_questions_none() {
-    let mut owners = question("shop-9", "decision", Some("sprint:6"));
-    owners["waits_for"] = "owner".into();
+    let owners = question("shop-9", "decision", Some("sprint:6"));
     let world = world(
         vec![
             decision(),
             question("blog-1", "decision", Some("sprint:5")),
             question("shop-2", "operation", Some("sprint:4")),
             question("lone-1", "decision", None),
-            owners,
+            handed(owners, "handed-9"),
         ],
         replies(3),
     );
@@ -288,11 +161,11 @@ fn a_session_at_work_gets_no_turn() {
     ]);
     let world = world(vec![decision()], vec![held, text_step("Settled.")]);
     let engine = world.engine();
-    passed(&world.config);
+    world.passed();
     world.age(1_200);
     let state = world.state();
 
-    let line = passed(&world.config);
+    let line = world.passed();
 
     assert_says(&line, &["turns started 0", "still at work 1"]);
     assert_eq!(world.state(), state);
@@ -308,12 +181,12 @@ fn a_question_waits_for_the_run_that_finds_ummanu_and_its_board_again() {
 
     world.ummanu.server.set_down(usize::MAX);
     let url = world.ummanu.server.url();
-    assert_says(&passed(&world.config), &["nothing answers at", &url]);
+    assert_says(&world.passed(), &["nothing answers at", &url]);
     world.ummanu.server.set_down(0);
 
     let failure = ("backend_unavailable", "the board cannot be read");
     world.ummanu.board.lock().unwrap().failure = Some((failure.0.into(), failure.1.into()));
-    assert_says(&passed(&world.config), &[failure.0, failure.1]);
+    assert_says(&world.passed(), &[failure.0, failure.1]);
     world.ummanu.board.lock().unwrap().failure = None;
 
     assert_eq!(world.state(), None);
@@ -329,7 +202,7 @@ fn an_ummanu_that_does_not_answer_ends_the_run_at_its_deadline() {
     let config = configured(&dir, &away, &away, &silent.url());
 
     assert_says(
-        &passed(&config),
+        &passed(Path::new(BIN), &config),
         &["no answer from", &silent.url(), "within 15 s"],
     );
 }
@@ -339,12 +212,12 @@ fn a_question_waits_for_the_run_that_finds_the_engine_again() {
     let world = world(vec![decision()], replies(1));
     let socket = world.dir.path("c6.sock");
     assert_says(
-        &passed(&world.config),
+        &world.passed(),
         &["engine socket", socket.to_str().unwrap()],
     );
 
     let silent = UnixListener::bind(&socket).unwrap();
-    assert_says(&passed(&world.config), &["engine timed out"]);
+    assert_says(&world.passed(), &["engine timed out"]);
     drop(silent);
 
     assert_eq!(world.state(), None);
@@ -374,9 +247,9 @@ fn a_stopping_engine_is_away_and_any_other_refusal_fails_the_run() {
         let config = configured(&world.dir, world.gateway.socket(), engine.socket(), &url);
 
         let line = if away {
-            passed(&config)
+            passed(&world.program, &config)
         } else {
-            failed(&config, 1)
+            failed(&world.program, &config, 1)
         };
 
         assert_says(&line, &["submit_turn", message]);
@@ -444,19 +317,19 @@ fn without_an_address_a_run_says_that_the_integration_is_off() {
     let path = dir.path("paseka.toml");
     fs::write(&path, "[stash]\n").unwrap();
 
-    assert_says(&passed(&path), &["integration is off"]);
+    assert_says(&passed(Path::new(BIN), &path), &["integration is off"]);
 }
 
 #[test]
 fn what_somebody_has_to_repair_fails_the_run_with_one_line() {
     let world = world(vec![decision()], Vec::new());
     fs::write(world.dir.path(FILE), "{").unwrap();
-    assert_says(&failed(&world.config, 1), &[FILE, "not JSON"]);
+    assert_says(&world.failed(1), &[FILE, "not JSON"]);
     fs::remove_file(world.dir.path(FILE)).unwrap();
 
     let revoked = "synthetic-revoked-token";
     save_token(&world.dir, revoked);
-    let line = failed(&world.config, 1);
+    let line = world.failed(1);
     assert_says(&line, &["refused the token in UMMANU_TOKEN", "401"]);
     assert!(!line.contains(revoked), "{line}");
 
@@ -466,8 +339,11 @@ fn what_somebody_has_to_repair_fails_the_run_with_one_line() {
     });
     let away = world.dir.path("away.sock");
     let other = configured(&world.dir, &away, &away, &page.url());
-    assert_says(&failed(&other, 1), &["is not ummanu's server"]);
+    assert_says(
+        &failed(&world.program, &other, 1),
+        &["is not ummanu's server"],
+    );
 
     let incomplete = fake_ummanu::config(&world.dir, &world.ummanu.server.url());
-    assert_says(&failed(&incomplete, 2), &["engine.journal"]);
+    assert_says(&failed(&world.program, &incomplete, 2), &["engine.journal"]);
 }

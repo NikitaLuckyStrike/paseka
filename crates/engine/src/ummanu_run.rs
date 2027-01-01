@@ -1,7 +1,8 @@
 //! One look at ummanu's board (ADR-0204 sections 2 and 3), an owner-designed addition, not a port:
-//! `paseka-ummanu run` reads `open_questions` and has the engine work on those that wait for the
-//! client, one turn without a channel in the session of each sprint ([`session_key`]).
-//! [`register`] makes the hive series that starts it.
+//! `paseka-ummanu run` reads `open_questions`, gives those that wait for the owner to the owner
+//! inbox ([`crate::ummanu_owner`]) and has the engine work on those that wait for the client, one
+//! turn without a channel in the session of each sprint ([`session_key`]). [`register`] makes the
+//! hive series that starts it.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -17,13 +18,14 @@ use crate::journal::search::EVENT_PREFIX;
 use crate::journal::{read_state, replace_file, unix_now};
 use crate::mcp::{Connection, Refusal};
 use crate::tools::{Interrupt, UMMANU};
-use crate::ummanu::{self, session_key, tool_error};
+use crate::ummanu::{self, session_key, shown, tool_error};
+use crate::ummanu_owner;
 use crate::wire::c6::{SessionStatus, SubmitTurnResponse};
 
 /// The state file in the directory of `engine.journal`: the turns started for the questions that
 /// still wait.
 pub const FILE: &str = "ummanu_run.json";
-/// The version of [`FILE`]'s shape.
+/// The version of the shape of the state files [`load`] reads.
 const VERSION: u64 = 1;
 /// The file in the directory of `engine.journal` that keeps the run's series; a run never writes it.
 pub const SERIES_FILE: &str = "ummanu_series.json";
@@ -46,11 +48,16 @@ const AGAIN: i64 = 1_140;
 const MAX_STARTS: u64 = 3;
 /// Longest the read of the board takes, the closing of its session included.
 const BOARD_DEADLINE: Duration = Duration::from_secs(15);
+/// Time from the start of a run to the end of its work on the owner's questions.
+const OWNER_DEADLINE: Duration = Duration::from_secs(30);
 /// Longest each of the connect, the write and the answer of one call to the engine takes.
 const ENGINE_DEADLINE: Duration = Duration::from_secs(10);
 /// Time from the start of a run to the end of its last wait for an answer: a call begun just
 /// before it ends within 60 s of the start.
 const RUN_DEADLINE: Duration = Duration::from_secs(45);
+
+/// The end of the line of a run that met something away.
+const LATER: &str = "The next run looks again";
 
 /// What the assistant reads before the JSON list of its questions.
 const RULES: &str = "\
@@ -84,8 +91,8 @@ When owner_answer_recorded is true, the owner has answered: read_card shows the 
 owner_answer. Act on that answer, then settle the card. If the owner said no, do not do it, and \
 write that in the card.
 
-Send nothing to the owner from this session, by any tool: ummanu tells them of a card you hand \
-over.
+Send nothing to the owner from this session, by any tool: they are asked in their own chat about \
+a card you hand over.
 
 The questions:";
 
@@ -94,7 +101,7 @@ The questions:";
 pub struct Settings {
     /// The connection to ummanu.
     pub ummanu: ummanu::Settings,
-    /// `engine.journal`; [`FILE`] is beside it.
+    /// `engine.journal`; the state files of a run are beside it.
     pub journal: PathBuf,
     /// The engine's C6 socket (`engine.c6_socket`).
     pub engine: PathBuf,
@@ -120,9 +127,9 @@ impl Settings {
     }
 }
 
-/// Why a run stopped before its end.
-enum Stop {
-    /// Ummanu or the engine is away: the next run may pass.
+/// What kept a run from a part of its work.
+pub(crate) enum Stop {
+    /// Ummanu, the engine or the owner inbox is away: the next run may pass.
     Away(String),
     /// Somebody has to act.
     Failed(String),
@@ -130,7 +137,7 @@ enum Stop {
 
 impl Stop {
     /// `reason` as [`Stop::Away`] when it is `passing`.
-    fn new(passing: bool, reason: String) -> Self {
+    pub(crate) fn new(passing: bool, reason: String) -> Self {
         if passing {
             Self::Away(reason)
         } else {
@@ -139,69 +146,141 @@ impl Stop {
     }
 }
 
-/// Starts a turn in each session whose questions are due and that runs none; the line that says
-/// what was started, or that ummanu or the engine is away.
-///
-/// # Errors
-/// The line that names what somebody has to repair; it never holds the token.
-pub fn run(settings: &Settings) -> Result<String, String> {
-    match look(settings) {
-        Ok(line) => Ok(line),
-        Err(Stop::Away(reason)) => Ok(format!("{reason}. The next run looks again")),
-        Err(Stop::Failed(reason)) => Err(reason),
+/// One of the two parts of a run.
+#[derive(Default)]
+pub(crate) struct Part {
+    /// What it did.
+    pub(crate) line: String,
+    /// The first reason of a [`Stop::Away`].
+    away: Option<String>,
+    /// The first reason of a [`Stop::Failed`].
+    failed: Option<String>,
+}
+
+impl Part {
+    /// Keeps the reason of `stop` unless an earlier one of its kind is kept.
+    pub(crate) fn note(&mut self, stop: Stop) {
+        match stop {
+            Stop::Away(reason) => self.away.get_or_insert(reason),
+            Stop::Failed(reason) => self.failed.get_or_insert(reason),
+        };
     }
 }
 
-/// [`run`] up to the first [`Stop`].
-fn look(settings: &Settings) -> Result<String, Stop> {
+/// Gives the owner inbox each new question for the owner and starts a turn in each session whose
+/// questions are due and that runs none; the line that says what was done and what was away.
+/// `config` is the config file `paseka-inbox` is given, none for the one it finds itself.
+///
+/// # Errors
+/// The line, which names what somebody has to repair; it never holds the token.
+pub fn run(settings: &Settings, config: Option<&Path>) -> Result<String, String> {
+    let begun = Instant::now();
+    let questions = match questions(&settings.ummanu) {
+        Ok(questions) => questions,
+        Err(Stop::Away(reason)) => return Ok(format!("{reason}. {LATER}")),
+        Err(Stop::Failed(reason)) => return Err(reason),
+    };
+    let owner = ummanu_owner::hand_over(settings, config, &questions, begun + OWNER_DEADLINE);
+    let client = start_turns(settings, &questions, begun + RUN_DEADLINE);
+    outcome(&[client, owner])
+}
+
+/// The line of a run of `parts`, an error when one of them failed.
+fn outcome(parts: &[Part]) -> Result<String, String> {
+    let failed = parts.iter().filter_map(|part| part.failed.as_deref());
+    let away = parts.iter().filter_map(|part| part.away.as_deref());
+    let said: Vec<&str> = parts
+        .iter()
+        .map(|part| part.line.as_str())
+        .chain(failed.clone())
+        .chain(away.clone())
+        .collect();
+    let line = format!("ummanu: {}", said.join("; "));
+    if failed.count() > 0 {
+        Err(line)
+    } else if away.count() > 0 {
+        Ok(format!("{line}. {LATER}"))
+    } else {
+        Ok(line)
+    }
+}
+
+/// What the part of the client did.
+#[derive(Default)]
+struct Started {
+    turns: usize,
+    /// Sessions with due questions that were still at work.
+    busy: usize,
+}
+
+/// Starts the turns due for `questions`, the last wait for the engine ending at `end`.
+fn start_turns(settings: &Settings, questions: &[Question], end: Instant) -> Part {
+    let mut part = Part::default();
+    let mut started = Started::default();
+    if let Err(stop) = start_due(settings, questions, end, &mut started) {
+        part.note(stop);
+    }
+    let waiting = questions.iter().filter(|q| q.for_client).count();
+    let Started { turns, busy } = started;
+    part.line = format!(
+        "questions for the assistant {waiting}, turns started {turns}, sessions still at work \
+         {busy}"
+    );
+    part
+}
+
+/// [`start_turns`] up to the first [`Stop`], counted in `started`.
+fn start_due(
+    settings: &Settings,
+    questions: &[Question],
+    end: Instant,
+    started: &mut Started,
+) -> Result<(), Stop> {
     let engine = Engine {
         socket: &settings.engine,
-        end: Instant::now() + RUN_DEADLINE,
+        end,
     };
-    let state = settings.journal.with_file_name(FILE);
-    let mut starts = load(&state).map_err(Stop::Failed)?;
-    let questions = questions(&settings.ummanu)?;
+    let store = |starts: &[Start]| {
+        let entries = starts.iter().map(Start::value).collect();
+        store(&settings.journal, FILE, entries)
+    };
+    let mut starts = load(&settings.journal, FILE, Start::read)?;
     let kept = starts.len();
     starts.retain(|start| questions.iter().any(|q| q.reference == start.reference));
     let mut unsaved = starts.len() != kept;
 
     let now = unix_now();
-    let (mut turns, mut busy) = (0, 0);
-    for session in sessions(&questions, &starts, now) {
+    for session in sessions(questions, &starts, now) {
         let key = session_key(session.sprint);
         if engine.busy(&key)? || !engine.submit(&key, &prompt(&session.questions))? {
-            busy += 1;
+            started.busy += 1;
             continue;
         }
-        turns += 1;
+        started.turns += 1;
         for question in session.questions {
             record(&mut starts, question, now);
         }
-        store(&state, &starts).map_err(Stop::Failed)?;
+        store(&starts)?;
         unsaved = false;
     }
     if unsaved {
-        store(&state, &starts).map_err(Stop::Failed)?;
+        store(&starts)?;
     }
-    let waiting = questions.iter().filter(|q| q.for_client).count();
-    Ok(format!(
-        "ummanu: questions for the assistant {waiting}, turns started {turns}, sessions still at \
-         work {busy}"
-    ))
+    Ok(())
 }
 
 /// One item of `open_questions`.
-struct Question {
-    reference: String,
-    kind: String,
+pub(crate) struct Question {
+    pub(crate) reference: String,
+    pub(crate) kind: String,
     /// A reference or null.
-    sprint: Value,
+    pub(crate) sprint: Value,
     /// The name of a production, `none` or null.
     touches_production: Value,
     /// A time or null.
-    waiting_since: Value,
+    pub(crate) waiting_since: Value,
     /// Whether it waits for the client, not for the owner.
-    for_client: bool,
+    pub(crate) for_client: bool,
     owner_answer_recorded: bool,
 }
 
@@ -236,12 +315,12 @@ impl Question {
 }
 
 /// The string `name` of `item`.
-fn text(item: &Value, name: &str) -> Option<String> {
+pub(crate) fn text(item: &Value, name: &str) -> Option<String> {
     item.get(name)?.as_str().map(str::to_owned)
 }
 
 /// The string or null `name` of `item`; none when it is missing or anything else.
-fn string_or_null(item: &Value, name: &str) -> Option<Value> {
+pub(crate) fn string_or_null(item: &Value, name: &str) -> Option<Value> {
     item.get(name)
         .filter(|value| value.is_null() || value.is_string())
         .cloned()
@@ -249,35 +328,66 @@ fn string_or_null(item: &Value, name: &str) -> Option<Value> {
 
 /// Every question of the board of `settings`, the longest wait first.
 fn questions(settings: &ummanu::Settings) -> Result<Vec<Question>, Stop> {
-    let token = settings.token().map_err(Stop::Failed)?;
-    read_board(settings, &token).map_err(|refusal| {
-        let passing = match &refusal {
-            Refusal::Unreachable | Refusal::TimedOut => true,
-            // The server answers, its board does not.
-            Refusal::Tool(error) => {
-                tool_error(error, &token).is_some_and(|(code, _)| code == "backend_unavailable")
-            }
-            _ => false,
-        };
-        Stop::new(passing, settings.explain(&refusal, &token, BOARD_DEADLINE))
+    Board::open(settings, BOARD_DEADLINE)?.call("open_questions", &json!({}), |answer| {
+        let items = answer["questions"].as_array()?;
+        items.iter().map(Question::read).collect()
     })
 }
 
-/// The answer of `open_questions` on a session of its own.
-fn read_board(settings: &ummanu::Settings, token: &str) -> Result<Vec<Question>, Refusal> {
-    let interrupt = Interrupt::new();
-    let ummanu = Connection::open(
-        UMMANU,
-        &settings.endpoint,
-        token,
-        BOARD_DEADLINE,
-        &interrupt,
-    )?;
-    let answer = ummanu.call("open_questions", &json!({}))?;
-    answer["questions"]
-        .as_array()
-        .and_then(|items| items.iter().map(Question::read).collect())
-        .ok_or(Refusal::Protocol)
+/// A session with ummanu's server for reading its board.
+pub(crate) struct Board<'a> {
+    settings: &'a ummanu::Settings,
+    token: String,
+    within: Duration,
+    connection: Connection,
+}
+
+impl<'a> Board<'a> {
+    /// A session with the server of `settings` that ends `within` from now, its closing included.
+    pub(crate) fn open(settings: &'a ummanu::Settings, within: Duration) -> Result<Self, Stop> {
+        let token = settings.token().map_err(Stop::Failed)?;
+        let interrupt = Interrupt::new();
+        let connection = Connection::open(UMMANU, &settings.endpoint, &token, within, &interrupt)
+            .map_err(|refusal| refused(settings, &refusal, &token, within))?;
+        Ok(Self {
+            settings,
+            token,
+            within,
+            connection,
+        })
+    }
+
+    /// What `read` makes of the answer of `tool` to `arguments`, which is off the contract when it
+    /// makes nothing.
+    pub(crate) fn call<T>(
+        &self,
+        tool: &str,
+        arguments: &Value,
+        read: impl FnOnce(&Value) -> Option<T>,
+    ) -> Result<T, Stop> {
+        self.connection
+            .call(tool, arguments)
+            .and_then(|answer| read(&answer).ok_or(Refusal::Protocol))
+            .map_err(|refusal| refused(self.settings, &refusal, &self.token, self.within))
+    }
+
+    /// `text` of another program, fit to be shown.
+    pub(crate) fn shown(&self, text: &str) -> String {
+        shown(text, &self.token)
+    }
+}
+
+/// Why an exchange with the server of `settings` bounded by `within` gave no answer.
+fn refused(settings: &ummanu::Settings, refusal: &Refusal, token: &str, within: Duration) -> Stop {
+    let passing = match refusal {
+        Refusal::Unreachable | Refusal::TimedOut => true,
+        // The server answers, its board does not.
+        Refusal::Tool(error) => {
+            tool_error(error, token).is_some_and(|(code, _)| code == "backend_unavailable")
+        }
+        _ => false,
+    };
+    Stop::new(passing, settings.explain(refusal, token, within))
 }
 
 /// The questions one turn is started for.
@@ -421,24 +531,28 @@ fn record(starts: &mut Vec<Start>, question: &Question, now: i64) {
     });
 }
 
-/// The entries of the state file at `path`, none when it is absent.
-fn load(path: &Path) -> Result<Vec<Start>, String> {
-    let Some(held) = read_state(path, VERSION)? else {
+/// The entries `read` makes of the state file `name` beside `journal`, none when it is absent.
+pub(crate) fn load<T>(
+    journal: &Path,
+    name: &str,
+    read: fn(&Value) -> Option<T>,
+) -> Result<Vec<T>, Stop> {
+    let path = journal.with_file_name(name);
+    let Some(held) = read_state(&path, VERSION).map_err(Stop::Failed)? else {
         return Ok(Vec::new());
     };
     held["questions"]
         .as_array()
-        .and_then(|entries| entries.iter().map(Start::read).collect())
-        .ok_or_else(|| format!("{}: questions are not kept starts", path.display()))
+        .and_then(|entries| entries.iter().map(read).collect())
+        .ok_or_else(|| Stop::Failed(format!("{}: questions are malformed", path.display())))
 }
 
-/// Writes `starts` into the state file at `path`, whole.
-fn store(path: &Path, starts: &[Start]) -> Result<(), String> {
-    let entries: Vec<Value> = starts.iter().map(Start::value).collect();
-    let state = json!({"version": VERSION, "questions": entries});
-    let dir = path.parent().unwrap_or(Path::new(""));
-    replace_file(dir, FILE, format!("{state}\n").as_bytes())
-        .map_err(|e| format!("{}: {e}", path.display()))
+/// Writes `entries` into the state file `name` beside `journal`, whole.
+pub(crate) fn store(journal: &Path, name: &str, entries: Vec<Value>) -> Result<(), Stop> {
+    let state = json!({"version": VERSION, "questions": Value::Array(entries)});
+    let dir = journal.parent().unwrap_or(Path::new(""));
+    replace_file(dir, name, format!("{state}\n").as_bytes())
+        .map_err(|e| Stop::Failed(format!("{}: {e}", dir.join(name).display())))
 }
 
 /// [`SERIES_FILE`] in this directory.

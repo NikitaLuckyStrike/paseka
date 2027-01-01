@@ -191,9 +191,9 @@ fn listed(answer: &Value, key: &str) -> Result<u64, Refusal> {
     Ok(items.len() as u64)
 }
 
-/// `text` of the server on one line, cut to [`MAX_SHOWN`] characters, without `token` or
+/// `text` of another program on one line, cut to [`MAX_SHOWN`] characters, without `token` or
 /// anything shaped as a credential.
-fn shown(text: &str, token: &str) -> String {
+pub(crate) fn shown(text: &str, token: &str) -> String {
     let masked = mask_values(text, &[token.to_owned()]).into_owned();
     let line = squeeze(&mask_credentials(&masked).replace(char::is_control, " "));
     line[..char_byte(&line, MAX_SHOWN)].to_owned()
