@@ -1228,6 +1228,22 @@ pub fn replace_file(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
     std::fs::File::open(dir)?.sync_all()
 }
 
+/// The JSON of the state file at `path`, whose member `version` has to be `version`; none when the
+/// file is absent.
+pub(crate) fn read_state(path: &Path, version: u64) -> Result<Option<Value>, String> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    let state: Value =
+        serde_json::from_slice(&bytes).map_err(|_| format!("{}: not JSON", path.display()))?;
+    if state.get("version").and_then(Value::as_u64) != Some(version) {
+        return Err(format!("{}: not version {version}", path.display()));
+    }
+    Ok(Some(state))
+}
+
 /// Checks that `key` is a session key: 1 to [`MAX_KEY_CHARS`] chars.
 ///
 /// # Errors

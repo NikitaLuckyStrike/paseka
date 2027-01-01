@@ -20,7 +20,10 @@ use fake_gateway::{
     text, text_step, tool_step, turns, until, usage,
 };
 use fake_mcp::{FakeMcp, Reply, Spec};
-use fake_ummanu::{Board, FakeUmmanu, TOKEN, assert_says, question, save_token, sprint, tables};
+use fake_ummanu::{
+    Board, Exited, FakeUmmanu, TOKEN, assert_passed, assert_refused, assert_says, question,
+    run_to_end, save_token, sprint, tables,
+};
 use paseka_contracts::generated::c4g::StopReason;
 use paseka_engine::journal::search::EVENT_PREFIX;
 use paseka_engine::ummanu::session_key;
@@ -78,34 +81,25 @@ fn configured(dir: &Scratch, gateway: &Path, engine: &Path, url: &str) -> PathBu
     path
 }
 
-/// The exit status, stdout and stderr of a run with the config at `path`; it never shows the
-/// token.
-fn run(path: &Path) -> (i32, String, String) {
-    let out = Command::new(BIN)
-        .args(["run", "--config", path.to_str().unwrap()])
-        .env_clear()
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8(out.stdout).unwrap();
-    let stderr = String::from_utf8(out.stderr).unwrap();
-    assert!(!format!("{stdout}{stderr}").contains(TOKEN));
-    (out.status.code().unwrap(), stdout, stderr)
+/// The exit status, stdout and stderr of a run with the config at `path`.
+fn run(path: &Path) -> Exited {
+    run_to_end(
+        Command::new(BIN)
+            .args(["run", "--config", path.to_str().unwrap()])
+            .env_clear(),
+    )
 }
 
 /// The one line on stdout of a run with the config at `path`, which has to pass.
 fn passed(path: &Path) -> String {
-    let (code, stdout, stderr) = run(path);
-    assert_eq!((code, stderr.as_str()), (0, ""), "{stdout}");
+    let stdout = assert_passed(run(path));
     assert_eq!(stdout.lines().count(), 1, "{stdout}");
     stdout
 }
 
 /// The one line on stderr of a run with the config at `path`, which has to exit `code`.
 fn failed(path: &Path, code: i32) -> String {
-    let (exit, stdout, stderr) = run(path);
-    assert_eq!((exit, stdout.as_str()), (code, ""), "{stderr}");
-    assert_eq!(stderr.lines().count(), 1, "{stderr}");
-    stderr
+    assert_refused(run(path), code)
 }
 
 impl World {
@@ -145,7 +139,7 @@ impl World {
 
 /// Waits until the session `key` has run a turn and runs none.
 fn finished(engine: &Engine, key: &str) {
-    until(&format!("the end of the turn of {key}"), || {
+    until("the end of the session's turn", || {
         let status = status(&engine.socket, key, None);
         (!status.running && status.last_turn.is_some()).then_some(())
     });
@@ -269,6 +263,19 @@ fn a_wait_starts_three_turns_twenty_minutes_apart_and_a_new_wait_starts_over() {
     assert_eq!(run(), 5);
     let state: Value = serde_json::from_slice(&world.state().unwrap()).unwrap();
     assert_eq!(state["questions"], json!([]));
+}
+
+#[test]
+fn the_second_run_after_a_start_starts_the_question_again_when_it_begins_a_little_early() {
+    let world = world(vec![decision()], replies(2));
+    let engine = world.engine();
+    let run = || world.run_and_wait(&engine, &[Some("sprint:4")]);
+
+    assert_eq!(run(), 1);
+    world.age(600);
+    assert_eq!(run(), 1);
+    world.age(545);
+    assert_eq!(run(), 2);
 }
 
 #[test]
