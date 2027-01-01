@@ -20,7 +20,8 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   `GET /v1/state` to its bearer.
 - The garden reaches the model in three ways, all only with `garden.socket` or `garden.core_file`
   set (ADR-0077): the core profile block that ends the system prompt, re-read every turn and
-  stored only when it changed; the recall of an owner turn, the text of the facts C7 `search` finds
+  stored only when it changed; the recall of an owner turn outside ummanu's sprint sessions
+  (`ummanu::is_sprint_session`), the text of the facts C7 `search` finds
   for its message (`prompt::garden::recall`, ADR-0156), into its ephemeral context, within
   `garden.pointers_deadline_ms` (`garden::DEFAULT_POINTERS_DEADLINE`, 750 ms, when unset;
   ADR-0107), a failure one stderr line and never a failed or delayed turn; and the tools
@@ -236,14 +237,21 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   3) is an owner-designed addition, not a port; `paseka-engine` never calls it. It starts turns over C6
   in the sessions of `ummanu::session_key` and keeps what it started in `ummanu_run.json`. `RULES` is
   the whole input but the list of `Question::shown`: never add a text of the board to it. `Stop` alone
-  says what exits 0. Its deadlines together stay under 60 s. A C6 call of a program of this package
-  goes through `c6::call`. `register` and `unregister` keep its series in `ummanu_series.json`, which a
-  run never writes. Tests: `tests/ummanu_run.rs`, the binary against `tests/fake_ummanu/` and a real
-  `serve`, and `tests/ummanu_series.rs`.
+  says what exits 0, and a `Stop` ends one `Part` of the run, never the other. Its deadlines together
+  stay under 60 s. A C6 call of a program of this package goes through `c6::call`. `register` and
+  `unregister` keep its series in `ummanu_series.json`, which a run never writes. Tests:
+  `tests/ummanu_run.rs`, the binary against `tests/fake_ummanu/` and a real `serve`, and
+  `tests/ummanu_series.rs`.
+- The owner's part of that run (`src/ummanu_owner.rs`, ADR-0204 section 6) gives each handover once to
+  `paseka-inbox sprint-event` beside the binary and keeps what the inbox took in `ummanu_owner.json`. A
+  card's title and reason go into the event only. Tests: `tests/ummanu_owner.rs`. A test with a question
+  for the owner on the board runs the copy of `tests/ummanu_world/` with its scripted `paseka-inbox`,
+  never the binary in `target/`, which a real `paseka-inbox` may lie beside.
 - A hive series that runs a program of this package (`src/hive_series.rs`, ADR-0189 section 11,
   ADR-0204 section 2) is made and stopped only through `hive_series::Series`; the program gives its
   card's texts and a `Keeper`, the file that keeps the series. The hive starts a script with no
-  argument, so no argument means `run`. Tests use the scripted hive CLI of `tests/fake_hive/`
+  argument, so no argument means `run`. `paseka-aims` and `paseka-ummanu` run another program through
+  `child::run`, which kills it at its deadline. Tests use the scripted hive CLI of `tests/fake_hive/`
   (`mod fake_gateway; mod fake_hive;`).
 - The goals' run (`src/aim_run.rs`, `src/aim_sources.rs`, `src/aim_explore.rs`,
   `src/aim_people.rs`, the binary `src/bin/paseka-aims.rs`, ADR-0189 sections 10 and 11 and its

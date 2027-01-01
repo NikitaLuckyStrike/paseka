@@ -1,5 +1,8 @@
 //! The hive's CLI as a script that records its calls. A test crate uses it with
-//! `mod fake_gateway; mod fake_hive;`.
+//! `mod fake_gateway; mod fake_hive;`. Other scripted programs are written and read with its
+//! [`executable`] and [`recorded`].
+
+#![allow(dead_code, reason = "each test crate uses its own part of the fake")]
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -26,8 +29,7 @@ pub(crate) fn scripted_hive(scratch: &Scratch) -> (HiveCli, PathBuf) {
         calls = calls.display(),
         keys = keys.display()
     );
-    fs::write(&script, body).unwrap();
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    executable(&script, &body);
     let cli = HiveCli {
         argv: vec![script.to_str().unwrap().to_owned()],
         config: scratch.path("hive.toml"),
@@ -35,8 +37,14 @@ pub(crate) fn scripted_hive(scratch: &Scratch) -> (HiveCli, PathBuf) {
     (cli, calls)
 }
 
-/// The arguments of each call the scripted hive CLI recorded in `calls`, and the `HIVE_CONFIG`
-/// of each.
+/// Writes the script `body` at `path`, which anyone may run.
+pub(crate) fn executable(path: &Path, body: &str) {
+    fs::write(path, body).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// The arguments of each call a scripted program recorded in `calls`, and the line it recorded
+/// after them: the hive's CLI its `HIVE_CONFIG`.
 pub(crate) fn recorded(calls: &Path) -> (Vec<Vec<String>>, Vec<String>) {
     let text = fs::read_to_string(calls).unwrap();
     let lines: Vec<&str> = text.lines().collect();
@@ -50,11 +58,11 @@ pub(crate) fn recorded(calls: &Path) -> (Vec<Vec<String>>, Vec<String>) {
                 .collect()
         })
         .collect();
-    let configs = lines
+    let seconds = lines
         .iter()
         .skip(1)
         .step_by(2)
         .map(|l| (*l).to_owned())
         .collect();
-    (args, configs)
+    (args, seconds)
 }
