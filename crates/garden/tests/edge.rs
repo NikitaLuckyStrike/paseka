@@ -14,7 +14,7 @@ use paseka_garden::edge::{Edge, EdgeConfig, EdgeError, HINT_WAIT, Hinted, Outcom
 use paseka_garden::judge;
 use paseka_garden::model::{EntityId, EntityKind, FactId, Sensitivity, SourceKind};
 use paseka_garden::search::Basis;
-use paseka_garden::store::{MergeOrigin, OWNER, Store};
+use paseka_garden::store::{ForgetRef, MergeOrigin, OWNER, Store};
 use paseka_garden::wire::c7;
 use support::{
     OWNER_ALIASES, OWNER_NAME, Scratch, address, bulk_import, cand, cand_of, entity, fact,
@@ -1485,6 +1485,44 @@ fn facts_queued_later_and_closed_ones_are_no_hints() {
     assert_eq!(state_of(&store, &earlier[0]), None);
 }
 
+/// A fact that begins later is a hint of a new one that still holds, also of one that ends before
+/// it, and of none that is over.
+#[test]
+fn a_fact_that_begins_later_is_a_hint_unless_the_new_one_is_over() {
+    for (until, model) in [
+        (None, Some("m")),
+        (None, None),
+        (Some(60.0), Some("m")),
+        (Some(60.0), None),
+        (Some(30.0), Some("m")),
+        (Some(30.0), None),
+    ] {
+        let mut store = Store::open_in_memory().unwrap();
+        let mut edge = Edge::new(&mut store, EdgeConfig::default());
+        let planned = c7::ProposeRequest {
+            valid_from: Some(100.0),
+            ..cand("Ada Example", "Ada moves to Porto.")
+        };
+        let planned = accepted(&edge.propose(&planned, 10).unwrap());
+        let new = c7::ProposeRequest {
+            valid_from: Some(20.0),
+            valid_to: until,
+            ..cand("Ada Example", "Ada moves to Lisbon.")
+        };
+        let new = accepted(&edge.propose(&new, 20).unwrap());
+        for id in [&planned, &new] {
+            store.put_vector(id, "m", &unit(0.0), 30).unwrap();
+        }
+        let mut edge = Edge::new(&mut store, EdgeConfig::default());
+        let want = match (until, model) {
+            (Some(30.0), _) => Hinted::Alone,
+            (_, Some(_)) => Hinted::Hints(vec![planned], Basis::Dense),
+            (_, None) => Hinted::Hints(vec![planned], Basis::Lexical),
+        };
+        assert_eq!(edge.hint(&new, model, 40).unwrap(), want, "until {until:?}");
+    }
+}
+
 /// Without a vector of the model (or without a model) the hints are the entity's lexical
 /// ranking, recorded with basis `lexical`; a fact alone in its entity leaves the queue without
 /// hints and is counted.
@@ -2044,4 +2082,48 @@ fn without_an_owner_a_name_resolves_per_kind_and_every_fact_waits() {
     assert_eq!(entities, ["ada-example", "ada-example-2", "ada"]);
     assert_eq!(g.store().owner().unwrap(), None);
     assert_eq!(judge::stats(g.store()).unwrap().waiting, 3);
+}
+
+#[test]
+fn a_forget_of_a_record_queues_the_fact_its_entity_merge_moved() {
+    let mut store = Store::open_in_memory().unwrap();
+    let said = observed(cand("Ada Example", "Ada sings in a choir."), 100);
+    let seq = seed_record(&mut store, &said, 300);
+    let answers = Edge::new(&mut store, EdgeConfig::default())
+        .process_seed(seq, None, 400)
+        .unwrap();
+    let id = FactId(answers[0].fact_id.clone().unwrap());
+    let ada = store.fact(&id).unwrap().unwrap().entity;
+    let other = Edge::new(&mut store, EdgeConfig::default())
+        .propose(&cand("Bo Sample", "Bo rows boats."), 450)
+        .unwrap();
+    let bo = store.fact(&accepted(&other)).unwrap().unwrap().entity;
+    store
+        .merge_entities(&ada, &bo, &MergeOrigin::new("owner"), 500)
+        .unwrap();
+    let changed = store
+        .forget(&[ForgetRef::Seed(seq)], "The owner asked.", "s-forget", 600)
+        .unwrap();
+    assert_eq!(
+        changed[0].queue, 1,
+        "the fact the merge moved is queued by its record"
+    );
+    let moved = store.forget_queue().unwrap()[0].fact.clone();
+    let found = |store: &Store| {
+        store
+            .lexical_of(&bo, "choir", 10, 800, 800, false)
+            .unwrap()
+            .iter()
+            .any(|(id, _)| *id == moved)
+    };
+    assert!(
+        found(&store),
+        "the moved fact is searchable before the night"
+    );
+    let row = store.forget_queue().unwrap()[0].id;
+    store.clear_forgotten(row, 700).unwrap();
+    assert!(
+        !found(&store),
+        "the night clears the moved fact from search"
+    );
 }

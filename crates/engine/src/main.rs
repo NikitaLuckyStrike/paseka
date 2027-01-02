@@ -36,6 +36,7 @@ use paseka_engine::gateway::{self, Client};
 use paseka_engine::jobs::{DEFAULT_OWNER_CALL_BUDGET, Jobs, OwnerBudget};
 use paseka_engine::journal::{self, Home, Journal, Writer, unix_now};
 use paseka_engine::mcp::{self, Server};
+use paseka_engine::own_words::{self, OwnWords};
 use paseka_engine::owner_turn::{self, TurnRun};
 use paseka_engine::policy::{
     Chain, Classifier, DEFAULT_TIMEOUT, GuardrailConfig, Hardline, INSTRUCTION_FIELDS, NOTE_FIELDS,
@@ -59,7 +60,7 @@ use paseka_engine::wire::c6::{ProviderSignals, TurnOutcome};
 use paseka_engine::wire::c8::Session;
 use paseka_engine::{
     day_meetings, day_summary, events, executor, garden, goals, hive, night, provider_signals,
-    window,
+    ummanu, window,
 };
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 
@@ -103,6 +104,10 @@ struct Run {
     /// Where `react_to_message` records the turn's reactions; none outside `serve`, which has
     /// no channel to hand them to.
     reactions: Option<Reactions>,
+    /// The owner's own words of the turn (C6 `own_words`).
+    own_words: Option<String>,
+    /// Where they are kept for the tool `ummanu`; nothing is kept outside `serve`.
+    kept_words: OwnWords,
     /// Unix milliseconds when the channel got the owner's message (C6 `received_at`).
     received_at: Option<u64>,
     /// Speech to text of its voice note, in milliseconds (C6 `stt_ms`).
@@ -267,7 +272,7 @@ fn interrupt_on_signals(interrupt: &Interrupt) -> io::Result<()> {
 
 /// A command with the config path it names.
 enum Command {
-    Run(Run, Option<PathBuf>),
+    Run(Box<Run>, Option<PathBuf>),
     Serve(Option<PathBuf>),
     Night(night::Options, Option<PathBuf>),
     MergePass(night::Pass, Option<PathBuf>),
@@ -343,11 +348,13 @@ fn parse(args: Vec<OsString>) -> Option<Command> {
         sender: if event { Sender::Event } else { Sender::Owner },
         message_id: None,
         reactions: None,
+        own_words: None,
+        kept_words: OwnWords::default(),
         received_at: None,
         stt_ms: None,
         background: None,
     };
-    Some(Command::Run(run, config.map(PathBuf::from)))
+    Some(Command::Run(Box::new(run), config.map(PathBuf::from)))
 }
 
 /// `turn [--config PATH] VERB JOB [--json]`; `None` is a usage error. Any verb parses: the
@@ -649,8 +656,9 @@ fn serve(path: Option<&Path>) -> (u8, String) {
             .text(night::ROUTE, &env)?
             .unwrap_or_else(|| night::DEFAULT_ROUTE.to_owned());
         let db = config.path(config::JOURNAL, &env)?;
-        // Each turn reads the core again; a fault found here refuses the start, not every turn.
+        // Each turn reads these again; a fault found here refuses the start, not every turn.
         Core::from_settings(&config, &env)?;
+        ummanu::Settings::read(&config, &env)?;
         let budget = config.timeout(config::OWNER_CALL_BUDGET, &env, DEFAULT_OWNER_CALL_BUDGET)?;
         let detaching = serve::detaching(&config, &env)?;
         let language = config.language()?;
@@ -715,6 +723,7 @@ fn serve(path: Option<&Path>) -> (u8, String) {
         jobs: jobs.clone(),
         pins,
         summaries,
+        kept_words: OwnWords::default(),
     });
     let writer = journal.0.clone();
     let server = serve::Server::new(
@@ -822,7 +831,8 @@ fn windows(config: &Config, configured: &[&str]) -> Pins {
 /// The turns of `serve` on the route their session stores, else the default route, under the
 /// settings read at start; a top-level owner turn's calls run under `budget`, offloaded into
 /// `jobs` when there are jobs; a detached turn's card is registered on the MCP server `hive`; the
-/// day summaries are written by `summaries`, or refused for the reason it holds.
+/// day summaries are written by `summaries`, or refused for the reason it holds; the owner's own
+/// words of the last turns are kept in `kept_words`.
 struct Turns {
     config: Config,
     route: String,
@@ -831,6 +841,7 @@ struct Turns {
     jobs: Option<Jobs>,
     pins: Pins,
     summaries: Result<day_summary::Summaries, String>,
+    kept_words: OwnWords,
 }
 
 impl Turns {
@@ -864,6 +875,8 @@ impl Runner for Turns {
             sender: input.sender,
             message_id: submitted.message_id,
             reactions: Some(Reactions::default()),
+            own_words: submitted.own_words.clone(),
+            kept_words: self.kept_words.clone(),
             received_at: submitted.received_at,
             stt_ms: submitted.stt_ms,
             background: input.background,
@@ -1168,6 +1181,11 @@ fn journaled(
         .map_or(&[][..], Detach::background);
     let language = config.language().map_err(|e| fail(&e))?;
     let context = with_background(context, background, language);
+    if stores.ummanu.is_some()
+        && let Some(message) = own_message(run, origin)
+    {
+        run.kept_words.keep(message);
+    }
     let superseded = Superseded::default();
     let (Route::Given(configured) | Route::Stored(configured)) = &run.route;
     owner_turn::journal_tools(
@@ -1183,6 +1201,7 @@ fn journaled(
             origin,
             message_id: run.message_id,
             reactions: run.reactions.as_ref(),
+            own_words: &run.kept_words,
         },
         seeds,
     )
@@ -1892,6 +1911,20 @@ fn journaled_prompt(run: &Run) -> String {
     }
 }
 
+/// What the owner wrote for the top-level owner turn `run`; none without own words or when the
+/// channel names no message or time, as for a run again of a detached turn.
+fn own_message(run: &Run, origin: Origin) -> Option<own_words::Message> {
+    if origin != Origin::TopLevelOwner {
+        return None;
+    }
+    Some(own_words::Message {
+        session: run.session.clone(),
+        id: run.message_id?,
+        at: i64::try_from(run.received_at? / 1_000).ok()?,
+        words: run.own_words.clone()?,
+    })
+}
+
 /// The process's writer of the journal `db` (made here for `run`, ADR-0108), a read-only
 /// connection for the turn's reads, and the session `run` runs in with its default route
 /// ([`session_of`]).
@@ -1937,8 +1970,9 @@ fn route_of<'a>(run: &'a Run, session: &'a Session, default: &'a String) -> &'a 
     }
 }
 
-/// The ephemeral context of `run`: the caller's, then in an owner turn the recall of the
-/// garden of `garden` for its prompt, the text of its facts (ADR-0156), joined by a blank line.
+/// The ephemeral context of `run`: the caller's, then in an owner turn outside the sessions of
+/// ummanu's sprints the recall of the garden of `garden` for its prompt, the text of its facts
+/// (ADR-0156), joined by a blank line.
 /// A failed or late recall is one stderr line and no facts, and the turn goes on. The trace's
 /// `garden` probe keeps its key `pointers` for the number of recalled facts. With `engine.trace_file` or
 /// `engine.events_file` set, also the trace of the turn `next` on `route`, its `turn` line
@@ -1955,7 +1989,7 @@ fn turn_context(
 ) -> (Option<String>, Option<Trace>) {
     let mut probe = None;
     let recalled = garden
-        .filter(|_| run.sender == Sender::Owner)
+        .filter(|_| run.sender == Sender::Owner && !ummanu::is_sprint_session(&run.session))
         .and_then(|garden| {
             let start = trace::now();
             let found = garden_prompt::recall(garden, &run.prompt);

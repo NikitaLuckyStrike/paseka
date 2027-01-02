@@ -1,7 +1,8 @@
 //! A scripted C4G gateway on a Unix socket for the engine's tests. Each turn is answered by the
 //! next [`Answer`] of the script; routes and cancel are served; every request is recorded byte
 //! for byte. A responder answers any other target, so the fake also stands in for a C7 garden.
-//! Builders of script events, a scratch directory and a sleeper that only records come with it.
+//! Builders of script events, a scratch directory, a sleeper that only records, the run of one tool
+//! of a registry and readers of its result come with it.
 //! A test crate uses it with `mod fake_gateway;`.
 
 #![allow(dead_code, reason = "each test crate uses its own part of the fake")]
@@ -19,12 +20,12 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use paseka_contracts::generated::c4g::{
-    Block, CancelAnswer, CancelRequest, Error as GatewayError, ErrorClass, EventType, Role,
-    RouteInfo, RoutesAnswer, StopReason, StreamEvent, Thinking, ToolCall, TurnRequest, Usage,
+    Block, BlockType, CancelAnswer, CancelRequest, Error as GatewayError, ErrorClass, EventType,
+    Role, RouteInfo, RoutesAnswer, StopReason, StreamEvent, Thinking, ToolCall, TurnRequest, Usage,
 };
 use paseka_engine::agent::{Sleeper, ThreadSleeper};
 use paseka_engine::skills::Skills;
-use paseka_engine::tools::Interrupt;
+use paseka_engine::tools::{Context, Interrupt, Output, Registry};
 use rustix::net::{AddressFamily, SocketAddrUnix, SocketType};
 use serde_json::{Value, json};
 
@@ -993,6 +994,51 @@ pub(crate) fn last_user_texts(fake: &FakeGateway, n: usize) -> Vec<String> {
 /// The route alias of each recorded turn request, in order.
 pub(crate) fn routes(fake: &FakeGateway) -> Vec<String> {
     turns(fake).iter().map(|b| request(b).route).collect()
+}
+
+/// The last tool result `request` carries: the result of the one call of the step before it.
+pub(crate) fn last_result(request: &TurnRequest) -> String {
+    request
+        .messages
+        .iter()
+        .flat_map(|m| &m.content)
+        .filter(|b| b.r#type == BlockType::ToolResult)
+        .filter_map(|b| b.content.clone())
+        .collect::<Vec<_>>()
+        .pop()
+        .unwrap_or_else(|| panic!("no tool result in the request"))
+}
+
+/// Runs `name` with the object `input` from `registry`.
+pub(crate) fn run(registry: &Registry, name: &str, input: Value) -> Output {
+    run_under(registry, name, input, &Interrupt::new())
+}
+
+/// [`run`] until `interrupt` fires.
+pub(crate) fn run_under(
+    registry: &Registry,
+    name: &str,
+    input: Value,
+    interrupt: &Interrupt,
+) -> Output {
+    let Value::Object(input) = input else {
+        panic!("the input must be an object")
+    };
+    let cwd = Path::new("/");
+    registry.execute(name, &input, Context { cwd, interrupt })
+}
+
+/// The text of the error `out`, which is not framed.
+#[track_caller]
+pub(crate) fn error(out: &Output) -> String {
+    assert!(out.is_error, "{}", out.content);
+    let body: Value = serde_json::from_str(&out.content).expect("the error as JSON");
+    body["error"].as_str().expect("its text").to_owned()
+}
+
+/// The JSON inside the untrusted-data frame of the output `out` of tool `tool`.
+pub(crate) fn json_of(tool: &str, out: &Output) -> Value {
+    serde_json::from_str(unframed(tool, &out.content)).expect("the output as JSON")
 }
 
 /// `content` without the untrusted-data frame of tool `tool` and the notice that opens it.

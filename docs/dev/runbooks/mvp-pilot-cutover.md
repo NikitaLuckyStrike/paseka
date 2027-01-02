@@ -183,7 +183,7 @@ with its present bytes, one line `removed <path>` each; an edited one stays, nam
 
 Expected: `git describe` prints `<TAG>-0-g<sha>`. The archive's check prints
 `paseka-x86_64-unknown-linux-musl.tar.gz: OK`. `sha256sum -c SHA256SUMS` prints `OK` for every
-file `SHA256SUMS` lists: the 23 binaries `paseka`, `paseka-inbox`, `paseka-engine`, `paseka-aims`,
+file `SHA256SUMS` lists: the 24 binaries `paseka`, `paseka-inbox`, `paseka-engine`, `paseka-aims`, `paseka-ummanu`,
 `paseka-web`, `paseka-tg`, `paseka-connectors`, `paseka-connectors-https`, `paseka-connector-custom`,
 `paseka-memory`, `paseka-hive-mcp`, `paseka-priv`, `paseka-backup`,
 `paseka-feedback`, `paseka-feedback-upload`, `paseka-garden`, `paseka-garden-embed`, `paseka-plugins`,
@@ -192,16 +192,16 @@ and `paseka-api` (the list `BINS` of `ci/release.sh`), the two files of each con
 (`test`, `gmail` and `calendar`), every file of the first-party plugins under `plugins/` and the
 hive's files under `hive-py/`; that `SHA256SUMS`
 equals the one in the notes of the release `<TAG>`. `--verify` prints `verified <RELEASE_DIR>: ...`
-naming the 22 binaries the script installs (all but `paseka-priv`, which is 5.2's) and the hive's
+naming the 23 binaries the script installs (all but `paseka-priv`, which is 5.2's) and the hive's
 identity, and one of the three record lines. The install prints `installed` or `unchanged` for each
-of the 22 binaries in `$HOME/.local/bin`, each plugin file, each file of the connectors but `test`,
+of the 23 binaries in `$HOME/.local/bin`, each plugin file, each file of the connectors but `test`,
 each unit and each slice in `<CONFIG_HOME>/systemd/user`
 (the lists `units` and `slices` of `deploy/install.sh`), the line
 `write <CONFIG_HOME>/paseka/paseka.toml before the first start` and the `systemctl --user` commands;
 it starts nothing. `paseka --version` prints `paseka <TAG>-0-g<sha>`, the
 output of `git describe` above (ADR-0109).
 
-Pass: exit 0 and the 22 binaries in place. Fail: a `FAILED` line of `sha256sum -c`,
+Pass: exit 0 and the 23 binaries in place. Fail: a `FAILED` line of `sha256sum -c`,
 `install.sh: verify: ...` (nothing was copied) or another `install.sh: <step>: <reason>` line.
 
 Roll back: remove what the install printed as `installed`; on a host without an earlier release
@@ -211,7 +211,7 @@ printed as `replaced` or `unchanged` was there before this step
 (an earlier release, or a slice of the host's hive) and stays.
 
 ```sh
-cd ~/.local/bin && rm paseka-install.record paseka paseka-inbox paseka-engine paseka-aims paseka-web \
+cd ~/.local/bin && rm paseka-install.record paseka paseka-inbox paseka-engine paseka-aims paseka-ummanu paseka-web \
   paseka-tg paseka-connectors paseka-connectors-https paseka-connector-custom paseka-memory \
   paseka-hive-mcp paseka-backup paseka-feedback paseka-feedback-upload \
   paseka-garden paseka-garden-embed paseka-plugins paseka-plugin-nutrition paseka-plugin-finances \
@@ -1123,6 +1123,11 @@ sed -e 's/<PASEKA_USER>/<the account>/g; s/<PASEKA_UID>/<its uid>/g' deploy/priv
 chown root:root /etc/paseka/priv.toml && chmod 0644 /etc/paseka/priv.toml
 grep -n '<[A-Z_]*>' /etc/paseka/priv.toml   # prints nothing: no placeholder left
 install -o root -g root -m 0644 deploy/systemd/system/paseka-priv.service /etc/systemd/system/
+alert=/etc/systemd/system/paseka-system-alert@.service
+sed -e 's/<PASEKA_USER>/<the account>/g; s/<PASEKA_UID>/<its uid>/g; s|<PASEKA_HOME>|<its home>|g' \
+  deploy/systemd/system/paseka-system-alert@.service > "$alert"
+chown root:root "$alert" && chmod 0644 "$alert"
+grep -n '<[A-Z_]*>' "$alert"   # prints nothing
 systemctl daemon-reload && systemctl enable --now paseka-priv.service
 systemctl is-active paseka-priv.service && journalctl -u paseka-priv.service -n 3 --no-pager
 ```
@@ -1135,9 +1140,14 @@ the unit does not restart. The helper checks only the program: in a `[[command]]
 argument may name a path `<PASEKA_USER>` can write or swap, and a script needs an interpreter and
 files that are root's too. The binary stays root's in `/usr/local/lib/paseka`: never point the unit or
 the engine at a copy in `<PASEKA_USER>`'s home, which that account could swap. `deploy/install.sh`
-does not install or upgrade it; after a release with a new `paseka-priv`, repeat the second line and
+does not install or upgrade it; after a new release repeat the second line, the lines from the
+install of `paseka-priv.service` to the `grep` of `$alert`, `systemctl daemon-reload` and
 `systemctl restart paseka-priv.service`, then look for `ready` in its journal: a newer helper may
 refuse a policy the older one took, and then runs none of its commands.
+
+`paseka-system-alert@.service` puts a failure of the helper into the owner inbox (ADR-0097
+section 6). It is the file `deploy/install.sh --system` of the same release installs with the
+engine's system unit (6.3), with the same bytes.
 
 Then as `<PASEKA_USER>`:
 
@@ -1194,9 +1204,11 @@ record it and file it into U5 before the cutover (the units' hardening changes o
 ADR).
 
 Roll back: as root `systemctl disable --now paseka-priv.service`, then `rm
-/etc/systemd/system/paseka-priv.service /etc/paseka/priv.toml /usr/local/lib/paseka/paseka-priv` and
-`systemctl daemon-reload`; keep `/var/log/paseka-priv/audit.jsonl` as the record. The skills then
-have no root command again, as before 5.2.
+/etc/systemd/system/paseka-priv.service /etc/paseka/priv.toml /usr/local/lib/paseka/paseka-priv`.
+If the engine's system unit of 6.3 is not installed, also
+`rm /etc/systemd/system/paseka-system-alert@.service`. Then `systemctl daemon-reload`; keep
+`/var/log/paseka-priv/audit.jsonl` as the record. The skills then have no root command again, as
+before 5.2.
 
 ## Part 6. User namespaces and the engine's secret paths
 

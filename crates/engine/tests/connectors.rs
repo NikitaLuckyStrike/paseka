@@ -15,11 +15,11 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use fake_assistant::{BANK_SUBJECT, FakeAssistant, TOKEN};
-use fake_gateway::Scratch;
+use fake_gateway::{Scratch, run, run_under};
 use paseka_engine::journal::Turn;
 use paseka_engine::policy::Origin;
 use paseka_engine::tools::connectors::{self, Broker, Settings};
-use paseka_engine::tools::{Context, Interrupt, Output, Registry};
+use paseka_engine::tools::{Interrupt, Output, Registry};
 use serde_json::{Value, json};
 
 /// The tools of turn `number` of session 7 of `origin`, over `socket`.
@@ -38,19 +38,6 @@ fn tools(socket: &Path, number: u64, origin: Origin) -> Registry {
     )
     .unwrap();
     registry
-}
-
-/// Runs `name` with `input` from `registry`.
-fn run(registry: &Registry, name: &str, input: Value) -> Output {
-    let Value::Object(input) = input else {
-        panic!("not an object")
-    };
-    let interrupt = Interrupt::new();
-    let ctx = Context {
-        cwd: Path::new("/"),
-        interrupt: &interrupt,
-    };
-    registry.execute(name, &input, ctx)
 }
 
 /// The JSON of an output that is not framed.
@@ -272,19 +259,10 @@ fn stopped(name: &str, input: Value) -> String {
     let fake = FakeAssistant::start(&dir.0);
     let _held = fake.hold();
     let registry = tools(&fake.socket, 3, Origin::TopLevelOwner);
-    let Value::Object(input) = input else {
-        panic!("not an object")
-    };
     let interrupt = Interrupt::new();
     let begun = Instant::now();
     let output = thread::scope(|scope| {
-        let call = scope.spawn(|| {
-            let ctx = Context {
-                cwd: Path::new("/"),
-                interrupt: &interrupt,
-            };
-            registry.execute(name, &input, ctx)
-        });
+        let call = scope.spawn(|| run_under(&registry, name, input, &interrupt));
         while fake.calls().is_empty() {
             thread::sleep(Duration::from_millis(5));
         }

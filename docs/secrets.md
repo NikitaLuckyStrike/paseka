@@ -42,6 +42,7 @@ Connectors and updates at each check ([connectors](connectors.md#the-connector-r
 google` with a passing check. `paseka.toml` holds no key or env-file of a key: a file that
 still names an env-file of the Exa or Groq key is refused by every paseka binary, `paseka doctor`
 included, with a line naming the line to delete and the stash entry to send.
+`/secret UMMANU_TOKEN` takes the token with which the assistant reaches [ummanu](ummanu.md).
 
 ## Limits of level 1
 

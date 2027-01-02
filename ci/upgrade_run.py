@@ -255,14 +255,16 @@ def streamed(model: str, text: str, number: int) -> bytes:
 
 class Vendor(http.server.BaseHTTPRequestHandler):
     """The model vendor on loopback port 443: the OAuth token endpoint answers the synthetic
-    tokens and records the grant; the Messages API records each call's model and messages and
-    answers it with one synthetic text, streamed when asked; anything else is 404 and recorded."""
+    tokens and records the grant; the Messages API records each call's model, messages and
+    authorization and answers it with one synthetic text, streamed when asked; anything else is 404
+    and recorded."""
 
     protocol_version = "HTTP/1.1"
     lock = threading.Lock()
     grants: list[tuple[str, str]] = []
     models: list[str] = []
     asked: list[list[dict]] = []
+    authorized: list[str] = []
     other: list[str] = []
     numbers = itertools.count(1)
 
@@ -286,6 +288,7 @@ class Vendor(http.server.BaseHTTPRequestHandler):
             with self.lock:
                 self.models.append(model)
                 self.asked.append(sent.get("messages") or [])
+                self.authorized.append(self.headers.get("Authorization", ""))
             text = f"Synthetic answer {number} {ANSWER}"
             if sent.get("stream"):
                 self.reply(200, "text/event-stream", streamed(model, text, number))
@@ -417,11 +420,17 @@ class BotHandler(http.server.BaseHTTPRequestHandler):
 
 class Checks:
     """One line per check: ``ok``, ``FAIL`` with an error annotation, ``xfail`` with a warning
-    for a check of EXPECTED_FAILURES, or ``XPASS``, which fails the run as a stale entry."""
+    for a check of EXPECTED_FAILURES, or ``XPASS``, which fails the run as a stale entry.
+    ``lines`` has them all in order."""
 
     def __init__(self) -> None:
         self.failed: list[str] = []
         self.passed: list[str] = []
+        self.lines: list[str] = []
+
+    def say(self, line: str) -> None:
+        self.lines.append(line)
+        print(line, flush=True)
 
     def run(self, title: str, probe: Callable[[], str]) -> bool:
         bug = EXPECTED_FAILURES.get(title)
@@ -431,20 +440,20 @@ class Checks:
                 TypeError) as e:
             why = str(e) if isinstance(e, Failure) else f"{type(e).__name__}: {e}"
             if bug:
-                print(f"xfail {title}: {why} (expected: {bug})", flush=True)
+                self.say(f"xfail {title}: {why} (expected: {bug})")
                 annotate("warning", f"expected failure: {title}", f"{bug}; now: {why}")
             else:
-                print(f"FAIL  {title}: {why}", flush=True)
+                self.say(f"FAIL  {title}: {why}")
                 annotate("error", title, why)
                 self.failed.append(title)
             return False
         if bug:
-            print(f"XPASS {title}: {detail}", flush=True)
+            self.say(f"XPASS {title}: {detail}")
             annotate("error", f"stale expected failure: {title}",
                      f"passes now ({detail}); remove its entry of EXPECTED_FAILURES: {bug}")
             self.failed.append(title)
             return True
-        print(f"ok    {title}: {detail}", flush=True)
+        self.say(f"ok    {title}: {detail}")
         self.passed.append(f"{title}: {detail}")
         return True
 
@@ -1086,12 +1095,12 @@ def fill(template: str, keep: tuple[str, ...], **values: str) -> str:
     return "".join(lines)
 
 
-def qb_files(template: Callable[[str], str], login: dict, bearer: str) -> dict[str, str]:
-    """gateway.toml and qbd.toml as bootstrap.sh fills ``template(name)`` for this host: the
-    account's paths, the login, ``bearer``, the sha256 of the gateway's bearer, the token_url and
-    base_url (bootstrap.sh's ``with_base``) of ``login``, and the latest models, which a template
-    of a release that names its models has no place for."""
-    where = paths()
+def qb_files(template: Callable[[str], str], where: dict[str, str], login: dict,
+             bearer: str) -> dict[str, str]:
+    """gateway.toml and qbd.toml as bootstrap.sh fills ``template(name)``: the ``gateway``,
+    ``runtime``, ``creds`` and ``usage`` paths of ``where``, the login, ``bearer``, the sha256 of the
+    gateway's bearer, the token_url and base_url (bootstrap.sh's ``with_base``) of ``login``, and
+    the latest models, which a template of a release that names its models has no place for."""
     keep = ("token_url",) if login.get("token_url") else ()
     gateway = fill(template("gateway.toml.in"), keep, RUNTIME_DIR=where["runtime"], CREDENTIALS=where["creds"],
                    LOGIN=QB_LOGIN, TOKEN_URL=login.get("token_url", ""), USAGE=where["usage"])
@@ -1102,6 +1111,11 @@ def qb_files(template: Callable[[str], str], login: dict, bearer: str) -> dict[s
             QBD_TOML: fill(template("qbd.toml.in"), (), LOGIN=QB_LOGIN, BEARER_SHA256=bearer,
                            SMALL_MODEL='family = "sonnet", version = "latest"',
                            MAIN_MODEL='family = "opus", version = "latest"')}
+
+
+def qb_template(name: str) -> str:
+    """The template ``name`` of this checkout's ``deploy/qb``."""
+    return (ROOT / "deploy/qb" / name).read_text(encoding="utf-8")
 
 
 def gateway_client(qbd: str) -> list[str]:
@@ -1148,14 +1162,14 @@ def qb_upgrade_checks(before: dict, after: dict, run: subprocess.CompletedProces
         snap = now()
         login = login_of(before["gateway"])
         bearers = gateway_client(before["qb"][QBD_TOML])
-        was = qb_files(lambda name: git("show", f"{TAG}:deploy/qb/{name}").decode("utf-8"), login,
-                       bearers[0] if bearers else "")
+        was = qb_files(lambda name: git("show", f"{TAG}:deploy/qb/{name}").decode("utf-8"), paths(),
+                       login, bearers[0] if bearers else "")
         edited = [path for path, text in was.items() if before["qb"][path] != text]
         if edited:
             raise Failure(f"{edited} of the {TAG} install are not {TAG}'s templates filled for this host "
                           "with the login's base_url, so the upgrade rightly keeps them; this check needs them untouched")
         bearer = hashlib.sha256(root_read(paths()["bearer"]).encode()).hexdigest()
-        want = qb_files(lambda name: (ROOT / "deploy/qb" / name).read_text(encoding="utf-8"), login, bearer)
+        want = qb_files(qb_template, paths(), login, bearer)
         wrong = [path for path, text in want.items() if snap["qb"][path] != text]
         if wrong:
             raise Failure(f"{wrong} are not this checkout's templates filled with this host's values, "

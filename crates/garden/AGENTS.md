@@ -418,7 +418,7 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   the others. The worker and the request path read time only through `worker::Clock`
   (ADR-0047 section 6).
 - A fact the edge accepts without `attribute` and `secret_ref` waits in `reconcile_queue`
-  (ADR-0096), unless it only restates a judged text with another end or pin, and is in the
+  (ADR-0096), unless it only restates a judged text with another end, day or pin, and is in the
   garden for no reader until it leaves the queue. `store::rows::JUDGED` is the one predicate:
   every query that answers a reader adds it beside `HOLDS` (lexical and stored vectors, the
   matrix's rows, `visible_facts`, `dated`, `people`, `person`, `summary`, the pins), and nothing else does, since
@@ -453,7 +453,8 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   (`Edge::retract` of the hint, kept outside the new fact's interval), one the rank forbids
   becoming a contradiction; only without either is the first duplicate applied, the new fact
   retracted in favour of the hint with a `duplicate` proof row, and never when the fact or the hint
-  takes something back; a verdict on a hint or fact no
+  takes something back or the fact names a day still ahead and the hint another one
+  (`judge::other_day`); a verdict on a hint or fact no
   longer current is `stale`, others `not_applied`. Every verdict is a `reconcile_judgement` row
   (the audit: both ids, entity, relation, what was applied, note, judge, basis, embedder,
   time), the fact a `reconcile_judged` row, and it leaves the queue; a fact judged before

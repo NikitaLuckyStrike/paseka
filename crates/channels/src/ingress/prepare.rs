@@ -8,7 +8,7 @@ use std::path::Path;
 
 use paseka_contracts::config::Language;
 
-use super::event::{Event, MessageKind, ReplyContext};
+use super::event::{Event, MessageKind, OwnWords, ReplyContext};
 use super::forward::{Chunk, render_forward_batch};
 use super::media::{Attachment, TEXT_INJECT_EXTENSIONS, display_name_of};
 use super::words::words;
@@ -44,6 +44,9 @@ pub struct Turn {
     pub kind: MessageKind,
     /// Text the model sees as the user message.
     pub text: String,
+    /// The words the owner typed or said themselves, apart from what else `text` holds; `None`
+    /// without any and when they are over the limit of C6 `SubmitTurnRequest.own_words`.
+    pub own_words: Option<String>,
     /// Context appended only to the copy of the user message sent to the model, never stored.
     pub context: Option<String>,
     /// Saved files, each noted or transcribed in `text`.
@@ -73,12 +76,18 @@ impl Turn {
 /// Most images of one turn the engine takes (C6 `SubmitTurnRequest.images`).
 const MAX_IMAGES: usize = 10;
 
+/// Most characters of a turn's own words the engine takes (C6 `SubmitTurnRequest.own_words`).
+const MAX_OWN_WORDS_CHARS: usize = 20_000;
+
 const REPLY_SNIPPET_CHARS: usize = 500;
 /// The text of an image turn without words: a note, not a question, so the model reads the image
 /// in the conversation's context instead of describing it unasked.
 const DEFAULT_IMAGE_PROMPT: &str = "[The owner sent this image without a caption.]";
 /// The same note for more than one image.
 const DEFAULT_IMAGES_PROMPT: &str = "[The owner sent these images without a caption.]";
+
+/// Each non-empty transcript with the path of its voice note, in order.
+type Transcripts<'a> = Vec<(&'a Path, String)>;
 
 fn mime_is(attachment: &Attachment, prefix: &str) -> bool {
     attachment.mime.starts_with(prefix)
@@ -87,7 +96,6 @@ fn mime_is(attachment: &Attachment, prefix: &str) -> bool {
 /// Builds the turn of a merged event.
 pub(crate) fn prepare(event: Event, stt: Option<&dyn Transcriber>) -> Turn {
     let language = event.language;
-    let mut text = event.text;
     let mut audio_files: Vec<&Path> = Vec::new();
     let mut stt_inputs: Vec<&Attachment> = Vec::new();
     let mut videos: Vec<&Path> = Vec::new();
@@ -103,36 +111,13 @@ pub(crate) fn prepare(event: Event, stt: Option<&dyn Transcriber>) -> Turn {
             videos.push(&a.path);
         }
     }
-    let mut transcripts = Vec::new();
     let forward_batch = event
         .chunks
         .as_deref()
         .filter(|chunks| chunks.iter().any(|c| c.forwarded));
-    if let Some(chunks) = forward_batch.filter(|_| !stt_inputs.is_empty()) {
-        // Each transcript goes under its own message's label, not all under the first one.
-        let mut rest = stt_inputs;
-        let chunks: Vec<Chunk> = chunks
-            .iter()
-            .map(|c| {
-                let (own, others): (Vec<&Attachment>, Vec<&Attachment>) = std::mem::take(&mut rest)
-                    .into_iter()
-                    .partition(|a| c.paths.contains(&a.path));
-                rest = others;
-                let text = if own.is_empty() {
-                    c.text.clone()
-                } else {
-                    with_transcripts(&c.text, &own, stt, &mut transcripts, language)
-                };
-                Chunk { text, ..c.clone() }
-            })
-            .collect();
-        text = render_forward_batch(&chunks, language);
-        if !rest.is_empty() {
-            text = with_transcripts(&text, &rest, stt, &mut transcripts, language);
-        }
-    } else if !stt_inputs.is_empty() {
-        text = with_transcripts(&text, &stt_inputs, stt, &mut transcripts, language);
-    }
+    let (mut text, transcripts) = transcribed(event.text, stt_inputs, forward_batch, stt, language);
+    let own_words = join_own_words(&event.own_words, &transcripts);
+    let transcripts = transcripts.into_iter().map(|(_, said)| said).collect();
     for path in audio_files {
         let note = format!(
             "[The user sent an audio file attachment: '{}'. It is saved at: {}. Its content is not \
@@ -181,12 +166,70 @@ pub(crate) fn prepare(event: Event, stt: Option<&dyn Transcriber>) -> Turn {
         date: event.date,
         kind: event.kind,
         text,
+        own_words,
         context: None,
         attachments: event.attachments,
         transcripts,
         reply: event.reply,
         internal: false,
     }
+}
+
+/// The text with the transcripts of `inputs`, and those transcripts. In a `forward_batch` each goes
+/// under its own message's label, not all under the first one.
+fn transcribed<'a>(
+    text: String,
+    inputs: Vec<&'a Attachment>,
+    forward_batch: Option<&[Chunk]>,
+    stt: Option<&dyn Transcriber>,
+    language: Language,
+) -> (String, Transcripts<'a>) {
+    let mut transcripts = Vec::new();
+    if inputs.is_empty() {
+        return (text, transcripts);
+    }
+    let Some(chunks) = forward_batch else {
+        let text = with_transcripts(&text, &inputs, stt, &mut transcripts, language);
+        return (text, transcripts);
+    };
+    let mut rest = inputs;
+    let chunks: Vec<Chunk> = chunks
+        .iter()
+        .map(|c| {
+            let (own, others): (Vec<&Attachment>, Vec<&Attachment>) = std::mem::take(&mut rest)
+                .into_iter()
+                .partition(|a| c.paths.contains(&a.path));
+            rest = others;
+            let text = if own.is_empty() {
+                c.text.clone()
+            } else {
+                with_transcripts(&c.text, &own, stt, &mut transcripts, language)
+            };
+            Chunk { text, ..c.clone() }
+        })
+        .collect();
+    let mut text = render_forward_batch(&chunks, language);
+    if !rest.is_empty() {
+        text = with_transcripts(&text, &rest, stt, &mut transcripts, language);
+    }
+    (text, transcripts)
+}
+
+/// The own words of a turn, a line break between two parts; `None` without any and over
+/// `MAX_OWN_WORDS_CHARS`.
+fn join_own_words(own: &[OwnWords], transcripts: &[(&Path, String)]) -> Option<String> {
+    let joined = own
+        .iter()
+        .filter_map(|part| match part {
+            OwnWords::Typed(text) => Some(text.as_str()),
+            OwnWords::Voice(path) => transcripts
+                .iter()
+                .find(|(voice, _)| *voice == path.as_path())
+                .map(|(_, said)| said.as_str()),
+        })
+        .collect::<Vec<&str>>()
+        .join("\n");
+    (!joined.is_empty() && joined.chars().count() <= MAX_OWN_WORDS_CHARS).then_some(joined)
 }
 
 /// The text of a user turn with images attached natively: the prepared text, or a note that the
@@ -258,11 +301,11 @@ pub(crate) fn format_duration(total: u64) -> String {
 /// Prepends transcripts (or the failure notes) to the text, keeping a leading forward label on
 /// top so the agent sees whose voice note it is; each non-empty transcript is also pushed to
 /// `transcripts`.
-fn with_transcripts(
+fn with_transcripts<'a>(
     text: &str,
-    inputs: &[&Attachment],
+    inputs: &[&'a Attachment],
     stt: Option<&dyn Transcriber>,
-    transcripts: &mut Vec<String>,
+    transcripts: &mut Transcripts<'a>,
     language: Language,
 ) -> String {
     if text.starts_with(words(language, "forward_from")) {
@@ -297,7 +340,7 @@ fn with_transcripts(
                     .to_owned(),
             Ok(Some(t)) => {
                 let quoted = format!("\"{t}\"");
-                transcripts.push(t);
+                transcripts.push((a.path.as_path(), t));
                 quoted
             }
             Err(e) => {

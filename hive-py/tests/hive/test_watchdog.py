@@ -2,13 +2,16 @@
 `paseka-tg` and an injected clock, with no dispatcher ticking: each stall condition makes exactly one `watchdog_alert`, a
 healthy hive none, a repeat only after its cooldown; an alert nobody claims or whose claim falls silent is sent once as
 it is with its receipt recorded and the secretary told, a withdrawn one never, and a failed send is retried and not
-delivered."""
+delivered. A disk that fills up is told without the store."""
 import datetime
 import fcntl
 import json
+import os
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fake_delivery import FakeAdapter
@@ -442,7 +445,133 @@ def test_cli_runs_one_pass_and_prints_its_summary(hive, capsys):
     assert code == 0 and json.loads(out)['fired'] == []
 
 
+@pytest.fixture
+def disk(monkeypatch, tmp_path):
+    """The free MiB of each file system the watchdog asks for, by path, `root` for every other one; the marks of the
+    notices are in `run`, the unit's runtime directory."""
+    monkeypatch.setenv('RUNTIME_DIRECTORY', str(tmp_path / 'run'))
+    (tmp_path / 'run').mkdir()
+    monkeypatch.setenv('HOME', str(tmp_path / 'home'))
+    (tmp_path / 'home').mkdir()
+    free = {'root': 50000}
+    real_stat = os.stat
+    devices = {}
+
+    def stat(path, *args, **kw):
+        found = real_stat(path, *args, **kw)
+        if str(path) not in ('/', '/var', str(tmp_path / 'home'), str(tmp_path)):
+            return found
+        device = devices.setdefault(str(path), len(devices) + 1) if str(path) in free else 0
+        return os.stat_result([*found[:2], device, *found[3:]])
+
+    def statvfs(path):
+        return SimpleNamespace(f_bavail=free.get(str(path), free['root']) * 256, f_frsize=4096)
+    monkeypatch.setattr(os, 'stat', stat)
+    monkeypatch.setattr(os, 'statvfs', statvfs)
+    return free
+
+
+def test_a_disk_that_fills_up_is_told_directly_though_the_store_does_not_open(hive, disk, monkeypatch, tmp_path, capsys):
+    def full(*args, **kw):
+        raise sqlite3.OperationalError('database or disk is full')
+    monkeypatch.setattr(store, 'connect', full)
+    assert cli(capsys, 'watchdog')[0] == 1 and tg_calls(tmp_path) == []
+    disk['root'] = 2047
+    code, _, err = cli(capsys, 'watchdog')
+    assert code == 1 and 'database or disk is full' in err
+    assert [call['stdin'].split(' Make room')[0] for call in tg_calls(tmp_path)] == [
+        'Hive watchdog: the disk is filling up: / has 2047 MiB free (2048 at least).']
+
+
+def test_a_low_disk_is_told_again_only_after_its_cooldown(hive, disk, tmp_path, capsys):
+    disk['root'] = 0
+    for at, calls in ((START, 1), (START + 21599, 1), (START + 21600, 2)):
+        hive.now[0] = at
+        assert cli(capsys, 'watchdog')[0] == 0
+        assert len(tg_calls(tmp_path)) == calls
+
+
+def test_each_file_system_is_told_once_and_by_its_own_path(hive, disk, tmp_path, capsys):
+    home = str(tmp_path / 'home')
+    disk[home] = 100
+    assert cli(capsys, 'watchdog')[0] == 0
+    disk['root'] = 1000
+    assert cli(capsys, 'watchdog')[0] == 0
+    assert [call['stdin'].split(' (')[0] for call in tg_calls(tmp_path)] == [
+        f'Hive watchdog: the disk is filling up: {home} has 100 MiB free',
+        'Hive watchdog: the disk is filling up: / has 1000 MiB free']
+
+
+def test_a_disk_notice_that_fails_ends_the_run_with_1_and_is_tried_by_the_next(hive, disk, tmp_path, capsys):
+    disk['root'] = 0
+    tg_answers(tmp_path, 1)
+    code, out, err = cli(capsys, 'watchdog')
+    assert code == 1 and err.startswith('hive: watchdog: disk_free: paseka-tg notify: exit 1')
+    assert json.loads(out)['fired'] == []
+    assert cli(capsys, 'watchdog')[0] == 0
+    assert cli(capsys, 'watchdog')[0] == 0
+    assert len(tg_calls(tmp_path)) == 2
+
+
+@pytest.mark.parametrize('answer,sends', [
+    ('sent 1 of 2 messages, then telegram Forbidden: Forbidden: bot was blocked by the user', 3),
+    ('sent 0 of 1 messages, then telegram Timeout: timed out: global', 3),
+    ('no-receipt', 3),
+    (-9, 3),
+    ('sent 0 of 2 messages, then telegram Network: connection refused', 10),
+    ('sent 0 of 1 messages, then telegram ConnectTimeout: connect timed out', 10),
+    (3, 10)])
+def test_a_disk_notice_that_may_have_gone_out_is_repeated_twice_at_most_per_cooldown(
+        hive, disk, tmp_path, capsys, answer, sends):
+    disk['root'] = 0
+    tg_answers(tmp_path, *[answer] * 20)
+    for run in range(10):
+        hive.now[0] = START + 300 * run
+        assert cli(capsys, 'watchdog')[0] == (1 if run < sends else 0)
+    assert len(tg_calls(tmp_path)) == sends
+    hive.now[0] += 21600
+    assert cli(capsys, 'watchdog')[0] == 1
+    assert len(tg_calls(tmp_path)) == sends + 1
+
+
+def test_a_disk_notice_has_the_time_to_report_that_no_connection_was_made(hive, disk, monkeypatch, tmp_path, capsys):
+    real_run = subprocess.run
+
+    def hanging(argv, **kw):   # `paseka-tg notify` gives up on a connection that hangs after about 106 s
+        if argv[1] == 'notify' and kw['timeout'] < 106:
+            raise subprocess.TimeoutExpired(argv, kw['timeout'])
+        return real_run(argv, **kw)
+    monkeypatch.setattr(subprocess, 'run', hanging)
+    disk['root'] = 0
+    tg_answers(tmp_path, *['sent 0 of 1 messages, then telegram ConnectTimeout: connect timed out'] * 5)
+    for run in range(6):
+        hive.now[0] = START + 300 * run
+        assert cli(capsys, 'watchdog')[0] == (1 if run < 5 else 0)
+    assert len(tg_calls(tmp_path)) == 6
+
+
+@pytest.mark.parametrize('damaged', [b'', b'x', b'\xff'])
+def test_a_damaged_mark_of_a_disk_notice_counts_no_try(hive, disk, tmp_path, capsys, damaged):
+    disk['root'] = 0
+    assert cli(capsys, 'watchdog')[0] == 0
+    [mark] = (tmp_path / 'run').glob('disk_free.*')
+    mark.write_bytes(damaged)
+    os.utime(mark, (START, START))
+    for calls in (2, 2):
+        assert cli(capsys, 'watchdog')[0] == 0
+        assert len(tg_calls(tmp_path)) == calls
+
+
+def test_a_disk_notice_whose_mark_cannot_be_written_is_not_sent(hive, disk, tmp_path, capsys):
+    disk['root'] = 0
+    (tmp_path / 'run').rmdir()
+    code, _, err = cli(capsys, 'watchdog')
+    assert code == 1 and err.startswith('hive: watchdog: disk_free: ')
+    assert tg_calls(tmp_path) == []
+
+
 @pytest.mark.parametrize('table,error', [
+    ({'disk_free_mb': 0}, 'config: watchdog.disk_free_mb must be a positive number, got 0$'),
     ({'stall_s': 0}, 'config: watchdog.stall_s must be a positive number, got 0$'),
     ({'nudge_repeats': 2.5}, 'config: watchdog.nudge_repeats must be a positive integer, got 2.5$'),
     ({'qb_usage_pct': 101}, r'config: watchdog.qb_usage_pct must be a number in \(0, 100\], got 101$'),

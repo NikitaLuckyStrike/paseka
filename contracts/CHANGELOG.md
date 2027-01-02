@@ -10,6 +10,37 @@ here and an ADR with `Affects: contract:<id>`. `cargo xtask contracts --base <re
 - Descriptions of `GoalItem.label` and `GoalItem.unit`: their examples are English (`protein`, `g`, `times`),
   as ADR-0155 keeps Russian out of the schema; a label and a unit are still in the asked language. Description
   only: no field, value or definition changes.
+## C6 0.28.0
+- `SubmitTurnRequest` gains the optional `own_words` (additive): the words the owner typed or said in the messages of
+  the turn, apart from the quotes, forwarded messages, notes and file contents `prompt` also holds; 1 to 20,000
+  characters. Fixtures `SubmitTurnRequest.own_words` and `SubmitTurnRequest.empty_own_words`.
+
+## C1 1.13.0
+- `Kind` gains `sprint_question` and `sprint_state` (additive, ADR-0204 section 6): a question of ummanu's board
+  that only the owner can settle, and the end or the stall of a sprint. The core's `paseka-inbox sprint-event`
+  publishes both, signed with the producer key of `inbox.root`; id `core:<kind>:<SHA-256>` of the card and its
+  handover event, or of the sprint, its status and `since`. Payloads are JSON objects with `source` `ummanu` and the
+  fields the description of `Kind` lists. The core gives each a policy of its own: a question is asked now and never
+  answered for the owner; a `stopped` or `stalled` sprint is told, a `closed` one only to an owner who asked for it or
+  waits for it. Fixtures `Kind.sprint_question`, `Kind.sprint_state`, `root.sprint_question` and `root.sprint_state`.
+
+## C9 0.41.0
+- New section `[ummanu]` (additive, ADR-0204): `url`, the loopback `http://` address of ummanu's MCP server for
+  external product owners, which turns the integration on, and `secret`, the name of the stash entry with its token,
+  `UMMANU_TOKEN` when absent. No key holds the token. Fixtures `root.ummanu`, `root.ummanu_minimal`,
+  `root.ummanu_inline_token` and `root.ummanu_wrong_kind`.
+
+## C7 0.38.4
+- Description of `ReconcileApplied`: a `duplicate` of a fact that names a day still ahead and one that names
+  another is `not_applied` (ADR-0096). Description only: no field, value or method changes.
+
+## C7 0.38.3
+- Descriptions of the contract and of `ReconcileDoneRequest`: on a judge's `supersedes` a fact told later also replaces
+  one that was still ahead when it was told (ADR-0096). Description only: no field, value or method changes.
+
+## C7 0.38.2
+- Description of `DatedItem`: the old day of an event that was moved is not listed (ADR-0190). Description only: no
+  field, value or method changes.
 
 ## C7 0.38.1
 - Descriptions of `SearchResponse.lexical_only` and `PointersResponse.lexical_only`: an answer is also lexical only

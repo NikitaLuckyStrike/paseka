@@ -67,19 +67,22 @@ keeps the provider, a rerun takes it unasked, and a `--provider` other than the 
 fails before any write: an installed provider is not switched. To install
 something other than a published release, `--release-dir <release-dir>` takes an unpacked release
 directory, such as the CI artifact below, from a checkout: `deploy/bootstrap.sh --release-dir <release-dir>`. A second run with the
-same answers changes nothing and says so. A rerun keeps every section, key and value of the
+same answers changes nothing and says so. After a run that was interrupted or failed, the same
+command again finishes its restarts, also when every file is already in place. A rerun keeps every section, key and value of the
 current `paseka.toml`, offers its `engine.language` as the language's default (a value other than `ru` or `en` is
 named and `LANG` gives the default), rewrites only the
-keys of the answers, adds the template's keys it lacks (`api.qbd_bearer_file` only once root mode
-below made the qbd bearer),
-and keeps a replaced file as `paseka.toml.bak.<UTC time>`. `--uninstall` stops and disables the
+keys of the answers, and of these only a line whose value changes, adds the template's keys it lacks
+(`api.qbd_bearer_file` only once root mode below made the qbd bearer),
+and keeps a replaced file as `paseka.toml.bak.<UTC time>`. It replaces the file and the token only once
+the release is in place, so an upgrade that fails there leaves both as they were. Several owner ids in
+`telegram.owner_ids` stay; `--owner-id` takes such a list too, separated by commas. `--uninstall` stops and disables the
 units it enabled, removes the binaries, units and install record `install.sh` wrote, the plugin and
 connector files its list `install.manifest` names with the bytes it names, that list and the garden's model,
 and keeps
 `paseka.toml`, the token file, the state directory and the directories of `paseka-backup`,
 `~/.local/share/paseka-backup` and `~/.cache/paseka-backup`, naming each: the local backup
 repository there holds copies of `paseka.toml` and the bot token, so remove it by hand when no
-copy may stay. The engine still needs the qb gateway,
+copy may stay. Claude Code stays too, and is named when the install added it for the hive. The engine still needs the qb gateway,
 which root mode below sets up; without its socket the account install says so in one line.
 
 As root, with `--user <account>`, it creates the account with its home (or takes an existing
@@ -117,10 +120,11 @@ Before a ChatGPT sign-in the install prints one `warning:` line: qb signs in as 
 CLI client (the Codex CLI), which OpenAI's terms may not allow for other software; OpenAI's
 documented route for self-hosted machines is Sign in with ChatGPT, which qb does not offer; the
 owner decides whether to sign in this way. A Claude sign-in prints no such line.
-With `--lang ru`, or `ru` at the language prompt, the sign-in's instructions and warnings and the
-summary line are in Russian, from `deploy/bootstrap.ru.txt`; the root record keeps that file
-beside its copy of the script as `/var/lib/paseka/bootstrap.<account>.ru.txt`, and
-`--qb-code-file` speaks the account's `engine.language`.
+With `--lang ru`, or `ru` at the language prompt, the install's questions, the sign-in's
+instructions and warnings and the summary line are in Russian, from `deploy/bootstrap.ru.txt`; the
+root record keeps that file beside its copy of the script as
+`/var/lib/paseka/bootstrap.<account>.ru.txt`, and `--qb-code-file` speaks the account's
+`engine.language`.
 
 Without a terminal, as when an agent runs the install over ssh, the sign-in takes two steps and
 nobody needs a shell on the host. The install starts `qb login` as the account in the transient
@@ -167,7 +171,8 @@ system` are refused. `sudo sh -s -- --user <account> --uninstall` removes the sy
 binary, qbd files, group and gateway files it installed new and the usage ledger, runs the
 account's uninstall and
 turns linger off when it turned it on; it keeps the account, its home, `paseka.toml`, the token,
-the state, the qb credentials and a qb or qbd that was there before, and names them. The record
+the state, the qb credentials, a qb or qbd that was there before and the Ubuntu packages `restic` and
+`sqlite3` when it installed them, and names them. The record
 is `/var/lib/paseka/bootstrap.<account>.record` (ADR-0114 section 2).
 
 Verify and install the release `<tag>`, as the account that owns the deployment, from a checkout of

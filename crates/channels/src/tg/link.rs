@@ -333,6 +333,7 @@ fn system_event(chat_id: i64, text: String) -> Turn {
         date: 0,
         kind: MessageKind::Text,
         text,
+        own_words: None,
         context: None,
         attachments: Vec::new(),
         transcripts: Vec::new(),

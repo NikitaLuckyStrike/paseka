@@ -355,7 +355,7 @@ struct Seed {
 
 /// Why the trial write of [`Edge::linked`] is rolled back.
 enum Trial {
-    /// The duplicate is a proof of the fact it repeats.
+    /// The two have one visibility: no link.
     Proof,
     /// The store or the edge failed.
     Failed(EdgeError),
@@ -503,17 +503,18 @@ impl Span {
 
 /// The parts of `old` outside `span` that stay believed once a restatement over `span`
 /// replaces it: the time before `span` always, the time after it unless the restatement took
-/// its start from `old` (then it only moves the end).
+/// its start from `old` (then it only moves the end). No part is longer than `old` was.
 fn kept_slices(old: &Fact, span: Span, inherited_start: bool) -> Vec<(UnixTime, Option<UnixTime>)> {
     let mut keep = Vec::new();
     if old.valid_from < span.from {
-        keep.push((old.valid_from, Some(span.from)));
+        let end = old.valid_to.map_or(span.from, |t| t.min(span.from));
+        keep.push((old.valid_from, Some(end)));
     }
     if let Some(end) = span.to
         && !inherited_start
         && old.valid_to.is_none_or(|t| t > end)
     {
-        keep.push((end, old.valid_to));
+        keep.push((end.max(old.valid_from), old.valid_to));
     }
     keep
 }
@@ -720,16 +721,17 @@ impl<'a> Edge<'a> {
         if let Some(reason) = self.preflight(candidate, entity.as_ref(), span, now) {
             return self.reject(reason, now);
         }
+        if candidate.attribute.is_none()
+            && let Some(outcome) =
+                self.linked_words(entity.as_ref(), candidate, span, &verdict, now)?
+        {
+            return Ok(outcome);
+        }
         let low = candidate
             .confidence
             .is_some_and(|c| c < self.config.min_confidence);
         match verdict {
             Verdict::Duplicate(fact) => {
-                if candidate.attribute.is_none()
-                    && let Some(outcome) = self.linked(entity, candidate, span, &fact, now)?
-                {
-                    return Ok(outcome);
-                }
                 let id = self.record("duplicate", None, None, None, now)?;
                 self.repeat(row_id(&id), &fact, candidate, Some(said), now)?;
                 Ok(Outcome::Duplicate { proposal: id, fact })
@@ -782,10 +784,44 @@ impl<'a> Edge<'a> {
         Ok(false)
     }
 
-    /// Writes `c`, a duplicate of the current fact `of` without an attribute, as a fact of its
+    /// Writes `c`, without an attribute, linked to a current fact in the same words that differs in
+    /// visibility ([`Edge::linked`]): the one it repeats, or one that names another day, which it
+    /// would else be weighed against as an update. `None` when there is none.
+    fn linked_words(
+        &mut self,
+        entity: Option<&Entity>,
+        c: &c7::ProposeRequest,
+        span: Span,
+        verdict: &Verdict,
+        now: UnixTime,
+    ) -> Result<Option<Outcome>, EdgeError> {
+        let told = c.observed_at.map_or(now, secs);
+        let mut same = Vec::new();
+        match verdict {
+            Verdict::Duplicate(f) => same.push(f.clone()),
+            Verdict::Accept(restated) | Verdict::Conflict(_, restated) => {
+                for f in restated {
+                    if f.valid_from <= span.from
+                        && f.valid_to == span.to
+                        && crate::judge::other_day(self.store, span.from, told, f)?
+                    {
+                        same.push(f.id.clone());
+                    }
+                }
+            }
+        }
+        for of in &same {
+            if let Some(outcome) = self.linked(entity.cloned(), c, span, of, now)? {
+                return Ok(Some(outcome));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Writes `c`, in the words of the current fact `of` and without an attribute, as a fact of its
     /// own with its own sources, linked to `of`, when the two differ in visibility
     /// ([`Store::same_visibility`], ADR-0181 section 6); otherwise, or when the store refuses
-    /// the write, writes nothing and answers `None`, and `c` is a proof of `of`.
+    /// the write, writes nothing and answers `None`.
     fn linked(
         &mut self,
         entity: Option<Entity>,
@@ -1004,11 +1040,12 @@ impl<'a> Edge<'a> {
         if fact.superseded_at.is_some() {
             return Ok(Found::Superseded);
         }
+        // A fact about a day ahead may move an event that is over by then, so it is compared with
+        // what holds now or later.
         let at = match fact.valid_to {
             Some(end) if end <= now => end - 1,
             _ => now,
-        }
-        .max(fact.valid_from);
+        };
         let mut skipped: HashSet<String> = conn
             .prepare(
                 "SELECT q.fact FROM reconcile_queue q JOIN facts f ON f.id = q.fact
@@ -1278,7 +1315,12 @@ impl<'a> Edge<'a> {
                 };
                 // The pin of a fact closed since is not the owner's word any more.
                 let both = current(self.store, rival)? && current(self.store, written)?;
-                self.retract(rival, written, true, now)?;
+                // As when the judge retracts it: nothing a plan still ahead says ever held.
+                let plan = match (self.store.fact(written)?, self.store.fact(rival)?) {
+                    (Some(new), Some(old)) => crate::judge::ahead(self.store, &new, &old)?,
+                    _ => false,
+                };
+                self.retract(rival, written, !plan, now)?;
                 if both && self.carry_pin(rival, written)? {
                     crate::judge::keep_pin(self.store, written)?;
                 }
@@ -1513,11 +1555,11 @@ impl<'a> Edge<'a> {
             end => end.or(later),
         };
         let span = Span { from, to };
-        if let Some(f) = known
+        let same = known
             .iter()
             .filter(|f| !corrects(f) || f.valid_from == span.from)
-            .find(|f| same_text(f) && f.valid_from <= span.from && f.valid_to == span.to)
-        {
+            .filter(|f| same_text(f) && f.valid_from <= span.from && f.valid_to == span.to);
+        if let Some(f) = self.repeated(same, span.from, observed)? {
             let pinned = self.store.pinned_at(&f.id)?.is_some();
             if c.pin.is_none_or(|pin| pin == pinned) {
                 return Ok((Verdict::Duplicate(f.id.clone()), span));
@@ -1553,6 +1595,23 @@ impl<'a> Edge<'a> {
             Some(old) if !owner_decided => (Verdict::Conflict(old.id.clone(), restated), span),
             _ => (Verdict::Accept(restated), span),
         })
+    }
+
+    /// The first of `same` that a new fact in the same words repeats, when that one holds from `from`
+    /// and was told at `told`. An event told again for another day is no repetition, since its day
+    /// would be lost, unless what an earlier supersede kept of the first begins on that day.
+    fn repeated<'f>(
+        &self,
+        same: impl Iterator<Item = &'f Fact>,
+        from: UnixTime,
+        told: UnixTime,
+    ) -> Result<Option<&'f Fact>, StoreError> {
+        for f in same {
+            if f.valid_from == from || !crate::judge::other_day(self.store, from, told, f)? {
+                return Ok(Some(f));
+            }
+        }
+        Ok(None)
     }
 
     /// Writes `c`, said at `said`, else at the time its row holds, for the proposal `name` and records
